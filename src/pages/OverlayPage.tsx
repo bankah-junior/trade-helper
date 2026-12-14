@@ -44,6 +44,12 @@ export default function OverlayPage() {
   const [autoCloseProfit, setAutoCloseProfit] = useState<number | null>(null)
 
   useEffect(() => {
+    // Mark body so scoped CSS activates only in this window
+    document.body.setAttribute('data-window', 'overlay')
+    return () => document.body.removeAttribute('data-window')
+  }, [])
+
+  useEffect(() => {
     window.api.getActiveTrade().then(setTrade)
 
     const offCountdown  = window.api.onCountdownTick(s => setCountdown(s))

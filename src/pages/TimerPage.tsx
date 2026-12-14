@@ -13,6 +13,11 @@ export default function TimerPage() {
   const [action, setAction]   = useState('')
 
   useEffect(() => {
+    document.body.setAttribute('data-window', 'timer')
+    return () => document.body.removeAttribute('data-window')
+  }, [])
+
+  useEffect(() => {
     // Parse query params from the hash URL: #/timer?symbol=XAUUSD&action=breakeven
     const hash = window.location.hash       // e.g. "#/timer?symbol=XAUUSD&action=breakeven"
     const qIdx = hash.indexOf('?')

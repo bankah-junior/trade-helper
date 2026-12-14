@@ -1,6 +1,6 @@
-* { box-sizing: border-box; margin: 0; padding: 0; }
+/* Scoped to [data-window="timer"] so it never affects the main app */
 
-html, body, #root {
+[data-window="timer"] {
   width: 220px;
   height: 130px;
   overflow: hidden;
@@ -9,7 +9,7 @@ html, body, #root {
   -webkit-font-smoothing: antialiased;
 }
 
-.timer-widget {
+[data-window="timer"] .timer-widget {
   width: 220px;
   height: 130px;
   background: rgba(15, 23, 42, 0.95);
@@ -23,51 +23,33 @@ html, body, #root {
   transition: border-color 0.3s;
 }
 
-.timer-header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+[data-window="timer"] .timer-header {
+  display: flex; align-items: center; gap: 7px;
 }
-.timer-pulse {
-  width: 7px; height: 7px;
-  border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
+[data-window="timer"] .timer-pulse {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #f59e0b; flex-shrink: 0;
   animation: pulse 1s ease-in-out infinite;
 }
-.timer-symbol {
-  font-size: 13px;
-  font-weight: 800;
-  color: #f1f5f9;
-  letter-spacing: 0.04em;
+[data-window="timer"] .timer-symbol {
+  font-size: 13px; font-weight: 800; color: #f1f5f9; letter-spacing: 0.04em;
 }
 
-.timer-countdown {
-  font-size: 44px;
-  font-weight: 900;
-  line-height: 1;
-  color: #f59e0b;
-  font-variant-numeric: tabular-nums;
-  transition: color 0.3s;
+[data-window="timer"] .timer-countdown {
+  font-size: 44px; font-weight: 900; line-height: 1;
+  color: #f59e0b; font-variant-numeric: tabular-nums; transition: color 0.3s;
 }
-.timer-s {
-  font-size: 20px;
-  font-weight: 700;
-  margin-left: 2px;
+[data-window="timer"] .timer-s {
+  font-size: 20px; font-weight: 700; margin-left: 2px;
 }
 
-.timer-action {
-  font-size: 11px;
-  font-weight: 600;
-  color: #64748b;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+[data-window="timer"] .timer-action {
+  font-size: 11px; font-weight: 600; color: #64748b;
+  text-transform: uppercase; letter-spacing: 0.05em;
 }
 
-.timer-warning {
-  font-size: 11px;
-  color: #94a3b8;
-  transition: color 0.3s;
+[data-window="timer"] .timer-warning {
+  font-size: 11px; color: #94a3b8; transition: color 0.3s;
 }
 
 @keyframes pulse {
