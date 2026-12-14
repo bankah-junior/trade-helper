@@ -4,15 +4,11 @@
     "module": "CommonJS",
     "lib": ["ES2020"],
     "outDir": "dist/main",
-    "rootDir": "src",
+    "rootDir": "src/main",
     "strict": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "esModuleInterop": true,
-    "baseUrl": ".",
-    "paths": {
-      "@shared/*": ["src/shared/*"]
-    }
+    "esModuleInterop": true
   },
-  "include": ["src/main", "src/shared"]
+  "include": ["src/main/**/*"]
 }

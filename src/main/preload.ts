@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC } from '../shared/types'
+import { IPC } from './types'
 
 // Expose a typed, safe API to the renderer
 contextBridge.exposeInMainWorld('api', {

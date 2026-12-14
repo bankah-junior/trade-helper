@@ -1,6 +1,6 @@
 import { ipcMain, BrowserWindow } from 'electron'
-import { IPC } from '../shared/types'
-import type { Trade, JournalEntry, AppSettings, UnlockReason } from '../shared/types'
+import { IPC } from './types'
+import type { Trade, JournalEntry, AppSettings, UnlockReason } from './types'
 import {
   saveTrade,
   getActiveTrade,

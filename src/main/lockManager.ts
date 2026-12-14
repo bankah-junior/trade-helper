@@ -2,7 +2,7 @@ import { BrowserWindow } from 'electron'
 import { killMt5 } from './processManager'
 import { createOverlayWindow, destroyOverlayWindow, getMainWindow } from './main'
 import { updateTrade } from './db'
-import type { UnlockReason } from '../shared/types'
+import type { UnlockReason } from './types'
 
 interface LockState {
   isLocked: boolean

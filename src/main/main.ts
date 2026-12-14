@@ -35,7 +35,7 @@ function createMainWindow() {
     mainWindow.loadURL('http://localhost:5173')
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../../renderer/index.html'))
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -70,7 +70,7 @@ export function createOverlayWindow() {
 
   const overlayUrl = isDev
     ? 'http://localhost:5173/#/overlay'
-    : `file://${path.join(__dirname, '../../renderer/index.html')}#/overlay`
+    : `file://${path.join(__dirname, '../renderer/index.html')}#/overlay`
 
   overlayWindow.loadURL(overlayUrl)
 

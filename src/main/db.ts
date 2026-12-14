@@ -9,7 +9,7 @@
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
-import type { Trade, JournalEntry, AppSettings } from '../shared/types'
+import type { Trade, JournalEntry, AppSettings } from './types'
 
 // ── Default settings ──────────────────────────────────────────────────────────
 
