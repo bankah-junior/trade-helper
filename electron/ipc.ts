@@ -14,6 +14,7 @@ import {
   getMainWindow, getOverlayWindow, getTimerWindow,
   createOverlayWindow, destroyOverlayWindow,
   createTimerWindow, destroyTimerWindow,
+  broadcastToOverlays,
 } from './main'
 
 // ── Python bridge ─────────────────────────────────────────────────────────────
@@ -78,9 +79,8 @@ function startPoller() {
 
         await releaseLock(trade.id, reason, `Auto-detected: ${reason.replace('_', ' ')}`, false)
 
-        const overlay = getOverlayWindow()
-        if (overlay) overlay.webContents.send(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
-
+        // Notify all overlays and main window
+        broadcastToOverlays(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
         const main = getMainWindow()
         if (main) main.webContents.send(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
       }
@@ -154,21 +154,18 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
   // 3. Show corner timer
   createTimerWindow(trade.symbol, action)
 
-  // 4. Count down
+  // 4. Count down — send ticks to the timer widget
   await new Promise<void>((resolve) => {
     let remaining = managementCountdownSeconds
-    const timer = getTimerWindow()
-
     const interval = setInterval(() => {
       remaining--
-      timer?.webContents.send('management:tick', remaining)
+      getTimerWindow()?.webContents.send('management:tick', remaining)
       if (remaining <= 0) {
         clearInterval(interval)
         resolve()
       }
     }, 1000)
   })
-
   // 5. Destroy timer widget
   destroyTimerWindow()
 

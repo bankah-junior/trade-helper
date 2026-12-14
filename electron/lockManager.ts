@@ -1,7 +1,11 @@
 import { BrowserWindow } from 'electron'
 import { suspendMt5, resumeMt5 } from './processManager'
-import { createOverlayWindow, destroyOverlayWindow, getMainWindow } from './main'
-import { updateTrade } from './db'
+import {
+  createOverlayWindow, destroyOverlayWindow,
+  getMainWindow, broadcastToOverlays,
+  startMt5DisplayWatch, stopMt5DisplayWatch,
+} from './main'
+import { updateTrade, getSettings } from './db'
 import type { UnlockReason } from './types'
 
 interface LockState {
@@ -32,7 +36,6 @@ export async function activateLock(
     return { success: false, message: 'Already locked.' }
   }
 
-  // Suspend MT5 — keeps the trade live but freezes the UI
   const suspend = await suspendMt5()
 
   state.isLocked = true
@@ -40,7 +43,12 @@ export async function activateLock(
   state.lockedAt = Date.now()
   state.scheduledUnlockAt = scheduledUnlockAt
 
+  // Cover every connected display
   createOverlayWindow()
+
+  // Watch for MT5 escaping to another screen
+  const { mt5ProcessName } = getSettings()
+  startMt5DisplayWatch(mt5ProcessName)
 
   const main = getMainWindow()
   if (main) main.hide()
@@ -78,9 +86,8 @@ export async function releaseLock(
     brokeDisc,
   })
 
-  // Resume MT5 so the trader can interact with it again
+  stopMt5DisplayWatch()
   await resumeMt5()
-
   destroyOverlayWindow()
 
   const main = getMainWindow()
@@ -106,7 +113,8 @@ export async function runUnlockCountdown(
     let remaining = seconds
     const interval = setInterval(() => {
       remaining--
-      win.webContents.send('lock:countdown-tick', remaining)
+      // Broadcast to all overlay windows so the countdown shows everywhere
+      broadcastToOverlays('lock:countdown-tick', remaining)
       if (remaining <= 0) {
         clearInterval(interval)
         resolve(true)
