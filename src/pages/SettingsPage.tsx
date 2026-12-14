@@ -95,6 +95,19 @@ export default function SettingsPage() {
         <Save size={16} />
         {saved ? 'Saved ✓' : 'Save Settings'}
       </button>
+
+      {/* Data location info — useful for manual cleanup on macOS */}
+      <div style={{ marginTop: 24, padding: '14px 16px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
+        <strong style={{ color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Data location</strong>
+        <span style={{ fontFamily: 'monospace' }}>
+          Windows: %APPDATA%\Trade Helper\trade-helper.json<br />
+          macOS: ~/Library/Application Support/Trade Helper/trade-helper.json<br />
+          Linux: ~/.config/Trade Helper/trade-helper.json
+        </span>
+        <span style={{ display: 'block', marginTop: 6 }}>
+          On Windows, the uninstaller will offer to delete this file. On macOS/Linux, delete it manually to wipe all data.
+        </span>
+      </div>
     </div>
   )
 }
