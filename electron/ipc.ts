@@ -144,6 +144,9 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.PROCESS_RESUME,  () => resumeMt5())
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
+  // Quit — fully exit the app (used by in-app quit button)
+  ipcMain.handle('app:quit', () => { app.quit() })
+
   // Start poller immediately — runs in background regardless of UI
   startPoller()
 }

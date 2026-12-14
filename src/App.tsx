@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Routes, Route, NavLink } from 'react-router-dom'
-import { TrendingUp, BookOpen, Settings, BarChart2 } from 'lucide-react'
+import { TrendingUp, BookOpen, Settings, BarChart2, Power } from 'lucide-react'
 import TradePage from './pages/TradePage'
 import JournalPage from './pages/JournalPage'
 import StatsPage from './pages/StatsPage'
@@ -8,6 +8,12 @@ import SettingsPage from './pages/SettingsPage'
 import './styles/App.css'
 
 export default function App() {
+  function handleQuit() {
+    if (window.confirm('Quit Trade Helper? The app will stop monitoring MT5.')) {
+      window.api.quit()
+    }
+  }
+
   return (
     <div className="app-shell">
       <nav className="sidebar">
@@ -15,6 +21,7 @@ export default function App() {
           <TrendingUp size={22} color="#3b82f6" />
           <span>Trade Helper</span>
         </div>
+
         <NavLink to="/" end className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
           <TrendingUp size={18} />
           <span>Trade</span>
@@ -31,12 +38,39 @@ export default function App() {
           <Settings size={18} />
           <span>Settings</span>
         </NavLink>
+
+        {/* Spacer pushes quit to the bottom */}
+        <div style={{ flex: 1 }} />
+
+        {/* Monitoring indicator */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 7,
+          padding: '8px 12px', fontSize: 11, color: 'var(--text-muted)',
+        }}>
+          <span style={{
+            width: 7, height: 7, borderRadius: '50%',
+            background: '#22c55e',
+            boxShadow: '0 0 6px #22c55e',
+            flexShrink: 0,
+          }} />
+          Monitoring MT5
+        </div>
+
+        <button
+          onClick={handleQuit}
+          className="nav-item"
+          style={{ border: 'none', background: 'transparent', width: '100%', textAlign: 'left', cursor: 'pointer', color: '#ef4444' }}
+        >
+          <Power size={18} />
+          <span>Quit</span>
+        </button>
       </nav>
+
       <main className="main-content">
         <Routes>
-          <Route path="/" element={<TradePage />} />
+          <Route path="/"        element={<TradePage />} />
           <Route path="/journal" element={<JournalPage />} />
-          <Route path="/stats" element={<StatsPage />} />
+          <Route path="/stats"   element={<StatsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

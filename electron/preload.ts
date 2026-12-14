@@ -40,4 +40,6 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on(IPC.NEW_POSITION_DETECTED, (_e, pos) => cb(pos))
     return () => ipcRenderer.removeAllListeners(IPC.NEW_POSITION_DETECTED)
   },
+
+  quit: () => ipcRenderer.invoke('app:quit'),
 })

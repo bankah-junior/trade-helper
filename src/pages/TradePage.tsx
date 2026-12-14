@@ -93,7 +93,8 @@ export default function TradePage() {
       loadActiveTrade()
       window.api.mt5PollStart()
     })
-    return () => { off(); offLock(); window.api.mt5PollStop() }
+    // Don't stop the poller on unmount — it runs in the background
+    return () => { off(); offLock() }
   }, [])
 
   async function loadActiveTrade() {
@@ -207,6 +208,17 @@ export default function TradePage() {
           <p style={{ marginTop:14, color:'#64748b', fontSize:13, fontStyle:'italic' }}>
             🔒 MT5 is suspended. The overlay is running. Trust your plan.
           </p>
+          <button
+            onClick={async () => {
+              if (window.confirm('Clear this lock? Only do this if the overlay is gone and the trade is closed.')) {
+                await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_planned', unlockNote: 'Cleared stale lock', brokeDisc: false })
+                loadActiveTrade()
+              }
+            }}
+            style={{ marginTop: 12, background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer' }}
+          >
+            Clear stale lock
+          </button>
         </div>
       ) : (
         // ── New trade setup ────────────────────────────────────────────────

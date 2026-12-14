@@ -31,6 +31,7 @@ declare global {
       onLockReleased(cb: () => void): () => void
       onCountdownTick(cb: (secondsLeft: number) => void): () => void
       onNewPosition(cb: (pos: Mt5Position) => void): () => void
+      quit(): Promise<void>
     }
   }
 }
