@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron'
-import { killMt5 } from './processManager'
+import { suspendMt5, resumeMt5 } from './processManager'
 import { createOverlayWindow, destroyOverlayWindow, getMainWindow } from './main'
 import { updateTrade } from './db'
 import type { UnlockReason } from './types'
@@ -9,7 +9,6 @@ interface LockState {
   tradeId: string | null
   lockedAt: number | null
   scheduledUnlockAt: number | null
-  unlockCountdownActive: boolean
   autoUnlockTimer: ReturnType<typeof setTimeout> | null
 }
 
@@ -18,7 +17,6 @@ const state: LockState = {
   tradeId: null,
   lockedAt: null,
   scheduledUnlockAt: null,
-  unlockCountdownActive: false,
   autoUnlockTimer: null,
 }
 
@@ -26,13 +24,6 @@ export function getLockState() {
   return { ...state }
 }
 
-/**
- * Activates lock mode:
- * 1. Kills MT5
- * 2. Opens fullscreen overlay
- * 3. Hides main window
- * 4. Schedules auto-unlock if requested
- */
 export async function activateLock(
   tradeId: string,
   scheduledUnlockAt: number | null
@@ -41,8 +32,8 @@ export async function activateLock(
     return { success: false, message: 'Already locked.' }
   }
 
-  const kill = await killMt5()
-  // Not a fatal error if MT5 wasn't open
+  // Suspend MT5 — keeps the trade live but freezes the UI
+  const suspend = await suspendMt5()
 
   state.isLocked = true
   state.tradeId = tradeId
@@ -63,15 +54,9 @@ export async function activateLock(
     }
   }
 
-  return { success: true, message: kill.message }
+  return { success: true, message: suspend.message }
 }
 
-/**
- * Releases lock mode:
- * 1. Destroys overlay
- * 2. Shows main window
- * 3. Optionally re-launches MT5
- */
 export async function releaseLock(
   tradeId: string,
   reason: UnlockReason,
@@ -93,6 +78,9 @@ export async function releaseLock(
     brokeDisc,
   })
 
+  // Resume MT5 so the trader can interact with it again
+  await resumeMt5()
+
   destroyOverlayWindow()
 
   const main = getMainWindow()
@@ -110,10 +98,6 @@ export async function releaseLock(
   return { success: true }
 }
 
-/**
- * Runs the unlock countdown — ticks every second.
- * Returns true when the countdown completes without being cancelled.
- */
 export async function runUnlockCountdown(
   seconds: number,
   win: BrowserWindow

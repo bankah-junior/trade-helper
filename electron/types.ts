@@ -15,16 +15,15 @@ export interface Trade {
   stopLoss: number
   takeProfit: number
   lotSize: number
-  timeframe: string
   notes: string
   status: TradeStatus
-  createdAt: number        // unix ms
-  lockedAt: number         // unix ms
-  unlockScheduledAt: number | null  // unix ms, null = manual only
+  createdAt: number
+  lockedAt: number
+  unlockScheduledAt: number | null
   unlockedAt: number | null
   unlockReason: UnlockReason | null
   unlockNote: string | null
-  brokeDisc: boolean       // true if unlocked early without a planned reason
+  brokeDisc: boolean
 }
 
 export interface JournalEntry {
@@ -37,35 +36,47 @@ export interface JournalEntry {
 }
 
 export interface AppSettings {
-  unlockCountdownSeconds: number   // default 60
-  mt5ProcessName: string           // default 'terminal64.exe' on Windows
+  unlockCountdownSeconds: number
+  mt5ProcessName: string
   theme: 'dark' | 'light'
   motivationalQuotes: boolean
+  pythonPath: string
 }
 
-// IPC channel names — single source of truth
+// What the Python bridge returns
+export interface Mt5Position {
+  ticket: number
+  symbol: string
+  direction: Direction
+  entryPrice: number
+  stopLoss: number
+  takeProfit: number
+  lotSize: number
+  profit: number
+  assetClass: AssetClass
+}
+
 export const IPC = {
-  // Lock
   LOCK_START: 'lock:start',
   LOCK_RELEASE: 'lock:release',
   LOCK_STATUS: 'lock:status',
 
-  // Trades
   TRADE_SAVE: 'trade:save',
   TRADE_GET_ACTIVE: 'trade:get-active',
   TRADE_GET_ALL: 'trade:get-all',
   TRADE_UPDATE: 'trade:update',
 
-  // Journal
   JOURNAL_SAVE: 'journal:save',
   JOURNAL_GET_ALL: 'journal:get-all',
 
-  // Settings
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
 
-  // Process control
-  PROCESS_KILL: 'process:kill',
-  PROCESS_LAUNCH: 'process:launch',
+  // MT5 Python bridge
+  MT5_FETCH_POSITIONS: 'mt5:fetch-positions',
+
+  // Process suspend/resume (replaces kill/launch)
+  PROCESS_SUSPEND: 'process:suspend',
+  PROCESS_RESUME: 'process:resume',
   PROCESS_STATUS: 'process:status',
 } as const

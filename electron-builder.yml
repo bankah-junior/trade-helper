@@ -15,6 +15,10 @@ files:
   - '!**/*.map'
 asar: true
 
+extraResources:
+  - from: scripts/mt5_bridge.py
+    to: scripts/mt5_bridge.py
+
 extraMetadata:
   main: dist-electron/main.cjs
 

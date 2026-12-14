@@ -1,4 +1,4 @@
-import type { Trade, JournalEntry, AppSettings, UnlockReason } from '../electron/types'
+import type { Trade, JournalEntry, AppSettings, Mt5Position } from '../electron/types'
 
 declare global {
   interface Window {
@@ -18,8 +18,9 @@ declare global {
       getSettings(): Promise<AppSettings>
       setSettings(s: Partial<AppSettings>): Promise<{ success: boolean }>
 
-      killMt5(): Promise<{ success: boolean; message: string }>
-      launchMt5(): Promise<{ success: boolean; message: string }>
+      mt5FetchPositions(): Promise<Mt5Position[] | { error: string }>
+      suspendMt5(): Promise<{ success: boolean; message: string }>
+      resumeMt5(): Promise<{ success: boolean; message: string }>
       mt5Status(): Promise<boolean>
 
       onLockReleased(cb: () => void): () => void
@@ -29,4 +30,3 @@ declare global {
 }
 
 export {}
-

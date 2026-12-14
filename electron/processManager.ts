@@ -1,99 +1,99 @@
-import { exec, execFile, spawn } from 'child_process'
+/**
+ * MT5 process control.
+ *
+ * Windows: uses NtSuspendProcess / NtResumeProcess via a small PowerShell
+ *   snippet so MT5 stays in memory (trade stays live on broker) but the
+ *   window is frozen and cannot be interacted with.
+ *
+ * Mac / Linux: same effect via SIGSTOP / SIGCONT.
+ */
+
+import { exec } from 'child_process'
 import { promisify } from 'util'
 import { getSettings } from './db'
 
 const execAsync = promisify(exec)
 
-/**
- * Returns true if the MT5 process is currently running.
- */
-export async function isMt5Running(): Promise<boolean> {
+// ── PID helpers ───────────────────────────────────────────────────────────────
+
+async function getMt5Pid(): Promise<number | null> {
   const { mt5ProcessName } = getSettings()
   try {
     if (process.platform === 'win32') {
+      const name = mt5ProcessName.replace(/^.*[\\/]/, '') // basename only
       const { stdout } = await execAsync(
-        `tasklist /FI "IMAGENAME eq ${mt5ProcessName}" /NH`
+        `tasklist /FI "IMAGENAME eq ${name}" /FO CSV /NH`
       )
-      return stdout.toLowerCase().includes(mt5ProcessName.toLowerCase())
-    } else if (process.platform === 'darwin') {
-      const { stdout } = await execAsync(`pgrep -x "${mt5ProcessName}"`)
-      return stdout.trim().length > 0
+      const match = stdout.match(/"[^"]+","(\d+)"/)
+      return match ? parseInt(match[1], 10) : null
     } else {
-      // Linux
       const { stdout } = await execAsync(`pgrep -x "${mt5ProcessName}"`)
-      return stdout.trim().length > 0
+      const pid = parseInt(stdout.trim(), 10)
+      return isNaN(pid) ? null : pid
     }
   } catch {
-    return false
+    return null
   }
 }
 
-/**
- * Kills the MT5 process.
- */
-export async function killMt5(): Promise<{ success: boolean; message: string }> {
-  const { mt5ProcessName } = getSettings()
+export async function isMt5Running(): Promise<boolean> {
+  return (await getMt5Pid()) !== null
+}
+
+// ── Suspend ───────────────────────────────────────────────────────────────────
+
+export async function suspendMt5(): Promise<{ success: boolean; message: string }> {
+  const pid = await getMt5Pid()
+
+  if (pid === null) {
+    return { success: true, message: 'MT5 is not running — nothing to suspend.' }
+  }
+
   try {
     if (process.platform === 'win32') {
-      await execAsync(`taskkill /F /IM "${mt5ProcessName}"`)
+      // NtSuspendProcess freezes all threads; the process stays in memory
+      // and all open orders/SL/TP remain active on the broker.
+      const ps = `
+        $sig = '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
+        $t = Add-Type -MemberDefinition $sig -Name NT -Namespace W -PassThru
+        $h = (Get-Process -Id ${pid}).Handle
+        $t::NtSuspendProcess($h)
+      `
+      await execAsync(`powershell -NoProfile -Command "${ps.replace(/\n/g, ' ')}"`)
     } else {
-      await execAsync(`pkill -x "${mt5ProcessName}"`)
+      await execAsync(`kill -STOP ${pid}`)
     }
-    return { success: true, message: `${mt5ProcessName} terminated.` }
-  } catch (err: unknown) {
+    return { success: true, message: `MT5 suspended (PID ${pid}). Your trade is still live on the broker.` }
+  } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    // If the process wasn't running, that's fine
-    if (msg.includes('not found') || msg.includes('No such process') || msg.includes('ERROR: The process')) {
-      return { success: true, message: 'MT5 was not running.' }
-    }
-    return { success: false, message: msg }
+    return { success: false, message: `Could not suspend MT5: ${msg}` }
   }
 }
 
-/**
- * Attempts to re-launch MT5.
- * On Windows we look for the executable in common install paths.
- * Users can override via settings (mt5ProcessName can be a full path).
- */
-export async function launchMt5(): Promise<{ success: boolean; message: string }> {
-  const { mt5ProcessName } = getSettings()
+// ── Resume ────────────────────────────────────────────────────────────────────
 
-  const commonPaths: Record<string, string[]> = {
-    win32: [
-      'C:\\Program Files\\MetaTrader 5\\terminal64.exe',
-      'C:\\Program Files (x86)\\MetaTrader 5\\terminal64.exe',
-    ],
-    darwin: [
-      '/Applications/MetaTrader 5.app/Contents/MacOS/terminal',
-    ],
-    linux: [
-      '/opt/metatrader5/terminal',
-      `${process.env.HOME}/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe`,
-    ],
+export async function resumeMt5(): Promise<{ success: boolean; message: string }> {
+  const pid = await getMt5Pid()
+
+  if (pid === null) {
+    return { success: false, message: 'MT5 process not found. It may have been closed.' }
   }
 
-  // If the user provided a full path in settings, use it directly
-  const candidates =
-    mt5ProcessName.includes('/') || mt5ProcessName.includes('\\')
-      ? [mt5ProcessName]
-      : commonPaths[process.platform] ?? []
-
-  for (const p of candidates) {
-    try {
-      if (process.platform === 'win32') {
-        spawn(p, [], { detached: true, stdio: 'ignore' }).unref()
-      } else {
-        spawn(p, [], { detached: true, stdio: 'ignore' }).unref()
-      }
-      return { success: true, message: 'MT5 launched.' }
-    } catch {
-      // try next path
+  try {
+    if (process.platform === 'win32') {
+      const ps = `
+        $sig = '[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'
+        $t = Add-Type -MemberDefinition $sig -Name NTR -Namespace W -PassThru
+        $h = (Get-Process -Id ${pid}).Handle
+        $t::NtResumeProcess($h)
+      `
+      await execAsync(`powershell -NoProfile -Command "${ps.replace(/\n/g, ' ')}"`)
+    } else {
+      await execAsync(`kill -CONT ${pid}`)
     }
-  }
-
-  return {
-    success: false,
-    message:
-      'Could not find MT5. Please set the full path in Settings → MT5 executable path.',
+    return { success: true, message: `MT5 resumed (PID ${pid}).` }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return { success: false, message: `Could not resume MT5: ${msg}` }
   }
 }
