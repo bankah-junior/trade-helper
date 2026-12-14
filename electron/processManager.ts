@@ -6,18 +6,25 @@
  *             server-side; the broker's server holds the position.
  *   Layer 2 — Relaunch blocker: poll every second, kill MT5 the instant
  *             it reappears regardless of how it was started.
+ *
+ * Key design: we capture the full executable path BEFORE killing so we
+ * can relaunch the exact same binary on unlock — works for any broker
+ * (Darwinex, XM, IC Markets, etc.) without hardcoded paths.
  */
 
-import { exec, execFile, spawn } from 'child_process'
+import { exec, spawn } from 'child_process'
 import { promisify } from 'util'
 import { getSettings } from './db'
 
 const execAsync = promisify(exec)
 
+// Stored when we kill MT5 — used to relaunch the right binary on unlock
+let storedMt5Path: string | null = null
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function processBaseName(mt5ProcessName: string): string {
-  return mt5ProcessName.replace(/^.*[\\/]/, '') // strip path, keep filename
+  return mt5ProcessName.replace(/^.*[\\/]/, '')
 }
 
 export async function getMt5Pid(): Promise<number | null> {
@@ -44,10 +51,32 @@ export async function isMt5Running(): Promise<boolean> {
   return (await getMt5Pid()) !== null
 }
 
+// ── Get the full executable path of the running MT5 process ──────────────────
+
+async function getMt5ExePath(): Promise<string | null> {
+  if (process.platform !== 'win32') return null
+  const name = processBaseName(getSettings().mt5ProcessName).replace(/\.exe$/i, '')
+  try {
+    const { stdout } = await execAsync(
+      `powershell -NoProfile -WindowStyle Hidden -Command "(Get-Process -Name '${name}' -ErrorAction SilentlyContinue | Select-Object -First 1).Path"`,
+      { timeout: 3000 }
+    )
+    const p = stdout.trim()
+    return p.length > 0 ? p : null
+  } catch {
+    return null
+  }
+}
+
 // ── Layer 1: Kill ─────────────────────────────────────────────────────────────
 
 export async function killMt5(): Promise<{ success: boolean; message: string }> {
   const name = processBaseName(getSettings().mt5ProcessName)
+
+  // Capture path BEFORE killing so we can relaunch later
+  const exePath = await getMt5ExePath()
+  if (exePath) storedMt5Path = exePath
+
   try {
     if (process.platform === 'win32') {
       await execAsync(`taskkill /F /IM "${name}"`, { timeout: 5000 })
@@ -57,7 +86,6 @@ export async function killMt5(): Promise<{ success: boolean; message: string }> 
     return { success: true, message: `MT5 (${name}) terminated.` }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    // Not running = fine
     if (msg.includes('not found') || msg.includes('No such process') ||
         msg.includes('ERROR: The process')) {
       return { success: true, message: 'MT5 was not running.' }
@@ -67,9 +95,6 @@ export async function killMt5(): Promise<{ success: boolean; message: string }> 
 }
 
 // ── Layer 2: Relaunch blocker ─────────────────────────────────────────────────
-// Polls every second. The instant MT5 appears, kills it again.
-// Covers every relaunch vector: Start menu, Run dialog, file explorer,
-// Task Manager, scripts, etc.
 
 let blockerTimer: ReturnType<typeof setInterval> | null = null
 let blockerActive = false
@@ -78,34 +103,28 @@ export function startMt5Blocker() {
   if (blockerTimer) return
   blockerActive = true
 
-  blockerTimer = setInterval(async () => {
+  const name = processBaseName(getSettings().mt5ProcessName)
+
+  blockerTimer = setInterval(() => {
     if (!blockerActive) return
-    const name = processBaseName(getSettings().mt5ProcessName)
-    try {
-      if (process.platform === 'win32') {
-        // Silent — don't throw if not found
-        exec(`taskkill /F /IM "${name}" >nul 2>&1`)
-      } else {
-        exec(`pkill -9 -x "${name.replace(/\.exe$/i, '')}" 2>/dev/null`)
-      }
-    } catch { /* ignore */ }
+    if (process.platform === 'win32') {
+      exec(`taskkill /F /IM "${name}" >nul 2>&1`)
+    } else {
+      exec(`pkill -9 -x "${name.replace(/\.exe$/i, '')}" 2>/dev/null`)
+    }
   }, 1000)
 }
 
 export function stopMt5Blocker() {
   blockerActive = false
-  if (blockerTimer) {
-    clearInterval(blockerTimer)
-    blockerTimer = null
-  }
+  if (blockerTimer) { clearInterval(blockerTimer); blockerTimer = null }
 }
 
-// ── Get the display MT5's window is on (before killing) ───────────────────────
+// ── Get the display MT5's window is on ───────────────────────────────────────
 
 export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> {
   if (process.platform !== 'win32') return null
   const name = processBaseName(getSettings().mt5ProcessName).replace(/\.exe$/i, '')
-
   try {
     const ps = `
       Add-Type @"
@@ -135,28 +154,50 @@ export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> 
   }
 }
 
-// ── Launch MT5 on unlock ──────────────────────────────────────────────────────
+// ── Relaunch MT5 on unlock ────────────────────────────────────────────────────
 
 export async function launchMt5(): Promise<{ success: boolean; message: string }> {
   const { mt5ProcessName } = getSettings()
 
-  const candidates: string[] = mt5ProcessName.includes('/') || mt5ProcessName.includes('\\')
-    ? [mt5ProcessName]
-    : [
-        'C:\\Program Files\\MetaTrader 5\\terminal64.exe',
-        'C:\\Program Files (x86)\\MetaTrader 5\\terminal64.exe',
-        `${process.env.APPDATA}\\MetaTrader 5\\terminal64.exe`,
-      ]
+  // Priority order:
+  // 1. Path captured when we killed MT5 (most reliable — exact binary)
+  // 2. mt5ProcessName if it's a full path (user configured)
+  // 3. Common broker install paths as fallback
+
+  const isFullPath = mt5ProcessName.includes('\\') || mt5ProcessName.includes('/')
+
+  const candidates = [
+    storedMt5Path,
+    isFullPath ? mt5ProcessName : null,
+    'C:\\Program Files\\MetaTrader 5\\terminal64.exe',
+    'C:\\Program Files (x86)\\MetaTrader 5\\terminal64.exe',
+  ].filter(Boolean) as string[]
+
+  // Also scan common broker-named install dirs dynamically
+  const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
+  const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+
+  for (const dir of [programFiles, programFilesX86]) {
+    try {
+      const { stdout } = await execAsync(
+        `powershell -NoProfile -WindowStyle Hidden -Command "Get-ChildItem '${dir}' -Filter terminal64.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName"`,
+        { timeout: 5000 }
+      )
+      const found = stdout.trim()
+      if (found) candidates.push(found)
+    } catch { /* skip */ }
+  }
 
   for (const p of candidates) {
     try {
       spawn(p, [], { detached: true, stdio: 'ignore' }).unref()
-      return { success: true, message: 'MT5 launched.' }
+      storedMt5Path = p  // remember for next time
+      return { success: true, message: `MT5 launched from ${p}` }
     } catch { /* try next */ }
   }
 
   return {
     success: false,
-    message: 'Could not find MT5. Set the full path in Settings → MT5 process name.',
+    message: 'Could not find MT5. Set the full path in Settings → MT5 process name, e.g. C:\\Program Files\\Darwinex MetaTrader 5\\terminal64.exe',
   }
 }
