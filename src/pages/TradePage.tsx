@@ -211,7 +211,7 @@ export default function TradePage() {
           <button
             onClick={async () => {
               if (window.confirm('Clear this lock? Only do this if the overlay is gone and the trade is closed.')) {
-                await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_planned', unlockNote: 'Cleared stale lock', brokeDisc: false })
+                await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_close', unlockNote: 'Cleared stale lock', brokeDisc: false })
                 loadActiveTrade()
               }
             }}
