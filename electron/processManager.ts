@@ -1,33 +1,37 @@
 /**
  * MT5 process control.
  *
- * Windows: uses NtSuspendProcess / NtResumeProcess via a small PowerShell
- *   snippet so MT5 stays in memory (trade stays live on broker) but the
- *   window is frozen and cannot be interacted with.
- *
- * Mac / Linux: same effect via SIGSTOP / SIGCONT.
+ * Lock strategy (Layer 1 + Layer 2):
+ *   Layer 1 — Kill MT5 completely. Trade stays live because SL/TP are
+ *             server-side; the broker's server holds the position.
+ *   Layer 2 — Relaunch blocker: poll every second, kill MT5 the instant
+ *             it reappears regardless of how it was started.
  */
 
-import { exec } from 'child_process'
+import { exec, execFile, spawn } from 'child_process'
 import { promisify } from 'util'
 import { getSettings } from './db'
 
 const execAsync = promisify(exec)
 
-// ── PID helpers ───────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-async function getMt5Pid(): Promise<number | null> {
-  const { mt5ProcessName } = getSettings()
+function processBaseName(mt5ProcessName: string): string {
+  return mt5ProcessName.replace(/^.*[\\/]/, '') // strip path, keep filename
+}
+
+export async function getMt5Pid(): Promise<number | null> {
+  const name = processBaseName(getSettings().mt5ProcessName)
   try {
     if (process.platform === 'win32') {
-      const name = mt5ProcessName.replace(/^.*[\\/]/, '') // basename only
       const { stdout } = await execAsync(
-        `tasklist /FI "IMAGENAME eq ${name}" /FO CSV /NH`
+        `tasklist /FI "IMAGENAME eq ${name}" /FO CSV /NH`,
+        { timeout: 3000 }
       )
       const match = stdout.match(/"[^"]+","(\d+)"/)
       return match ? parseInt(match[1], 10) : null
     } else {
-      const { stdout } = await execAsync(`pgrep -x "${mt5ProcessName}"`)
+      const { stdout } = await execAsync(`pgrep -x "${name}"`, { timeout: 3000 })
       const pid = parseInt(stdout.trim(), 10)
       return isNaN(pid) ? null : pid
     }
@@ -40,12 +44,67 @@ export async function isMt5Running(): Promise<boolean> {
   return (await getMt5Pid()) !== null
 }
 
-// ── Get the display MT5's window is on ───────────────────────────────────────
+// ── Layer 1: Kill ─────────────────────────────────────────────────────────────
+
+export async function killMt5(): Promise<{ success: boolean; message: string }> {
+  const name = processBaseName(getSettings().mt5ProcessName)
+  try {
+    if (process.platform === 'win32') {
+      await execAsync(`taskkill /F /IM "${name}"`, { timeout: 5000 })
+    } else {
+      await execAsync(`pkill -9 -x "${name.replace(/\.exe$/i, '')}"`, { timeout: 5000 })
+    }
+    return { success: true, message: `MT5 (${name}) terminated.` }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    // Not running = fine
+    if (msg.includes('not found') || msg.includes('No such process') ||
+        msg.includes('ERROR: The process')) {
+      return { success: true, message: 'MT5 was not running.' }
+    }
+    return { success: false, message: msg }
+  }
+}
+
+// ── Layer 2: Relaunch blocker ─────────────────────────────────────────────────
+// Polls every second. The instant MT5 appears, kills it again.
+// Covers every relaunch vector: Start menu, Run dialog, file explorer,
+// Task Manager, scripts, etc.
+
+let blockerTimer: ReturnType<typeof setInterval> | null = null
+let blockerActive = false
+
+export function startMt5Blocker() {
+  if (blockerTimer) return
+  blockerActive = true
+
+  blockerTimer = setInterval(async () => {
+    if (!blockerActive) return
+    const name = processBaseName(getSettings().mt5ProcessName)
+    try {
+      if (process.platform === 'win32') {
+        // Silent — don't throw if not found
+        exec(`taskkill /F /IM "${name}" >nul 2>&1`)
+      } else {
+        exec(`pkill -9 -x "${name.replace(/\.exe$/i, '')}" 2>/dev/null`)
+      }
+    } catch { /* ignore */ }
+  }, 1000)
+}
+
+export function stopMt5Blocker() {
+  blockerActive = false
+  if (blockerTimer) {
+    clearInterval(blockerTimer)
+    blockerTimer = null
+  }
+}
+
+// ── Get the display MT5's window is on (before killing) ───────────────────────
 
 export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> {
   if (process.platform !== 'win32') return null
-  const { mt5ProcessName } = getSettings()
-  const procName = mt5ProcessName.replace(/\.exe$/i, '').replace(/^.*[\\/]/, '')
+  const name = processBaseName(getSettings().mt5ProcessName).replace(/\.exe$/i, '')
 
   try {
     const ps = `
@@ -56,7 +115,7 @@ export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> 
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
       }
 "@
-      $proc = Get-Process -Name "${procName}" -ErrorAction SilentlyContinue | Select-Object -First 1
+      $proc = Get-Process -Name "${name}" -ErrorAction SilentlyContinue | Select-Object -First 1
       if ($proc -and $proc.MainWindowHandle -ne 0) {
         $r = New-Object WinInfo+RECT
         [WinInfo]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
@@ -76,60 +135,28 @@ export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> 
   }
 }
 
-// ── Suspend ───────────────────────────────────────────────────────────────────
+// ── Launch MT5 on unlock ──────────────────────────────────────────────────────
 
-export async function suspendMt5(): Promise<{ success: boolean; message: string }> {
-  const pid = await getMt5Pid()
+export async function launchMt5(): Promise<{ success: boolean; message: string }> {
+  const { mt5ProcessName } = getSettings()
 
-  if (pid === null) {
-    return { success: true, message: 'MT5 is not running — nothing to suspend.' }
+  const candidates: string[] = mt5ProcessName.includes('/') || mt5ProcessName.includes('\\')
+    ? [mt5ProcessName]
+    : [
+        'C:\\Program Files\\MetaTrader 5\\terminal64.exe',
+        'C:\\Program Files (x86)\\MetaTrader 5\\terminal64.exe',
+        `${process.env.APPDATA}\\MetaTrader 5\\terminal64.exe`,
+      ]
+
+  for (const p of candidates) {
+    try {
+      spawn(p, [], { detached: true, stdio: 'ignore' }).unref()
+      return { success: true, message: 'MT5 launched.' }
+    } catch { /* try next */ }
   }
 
-  try {
-    if (process.platform === 'win32') {
-      // NtSuspendProcess freezes all threads; the process stays in memory
-      // and all open orders/SL/TP remain active on the broker.
-      const ps = `
-        $sig = '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
-        $t = Add-Type -MemberDefinition $sig -Name NT -Namespace W -PassThru
-        $h = (Get-Process -Id ${pid}).Handle
-        $t::NtSuspendProcess($h)
-      `
-      await execAsync(`powershell -NoProfile -Command "${ps.replace(/\n/g, ' ')}"`)
-    } else {
-      await execAsync(`kill -STOP ${pid}`)
-    }
-    return { success: true, message: `MT5 suspended (PID ${pid}). Your trade is still live on the broker.` }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { success: false, message: `Could not suspend MT5: ${msg}` }
-  }
-}
-
-// ── Resume ────────────────────────────────────────────────────────────────────
-
-export async function resumeMt5(): Promise<{ success: boolean; message: string }> {
-  const pid = await getMt5Pid()
-
-  if (pid === null) {
-    return { success: false, message: 'MT5 process not found. It may have been closed.' }
-  }
-
-  try {
-    if (process.platform === 'win32') {
-      const ps = `
-        $sig = '[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'
-        $t = Add-Type -MemberDefinition $sig -Name NTR -Namespace W -PassThru
-        $h = (Get-Process -Id ${pid}).Handle
-        $t::NtResumeProcess($h)
-      `
-      await execAsync(`powershell -NoProfile -Command "${ps.replace(/\n/g, ' ')}"`)
-    } else {
-      await execAsync(`kill -CONT ${pid}`)
-    }
-    return { success: true, message: `MT5 resumed (PID ${pid}).` }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { success: false, message: `Could not resume MT5: ${msg}` }
+  return {
+    success: false,
+    message: 'Could not find MT5. Set the full path in Settings → MT5 process name.',
   }
 }

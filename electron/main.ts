@@ -2,7 +2,6 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, screen } from 'electron'
 import path from 'path'
 import { setupIpcHandlers } from './ipc'
 import { getMt5DisplayBounds } from './processManager'
-
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
 let mainWindow:    BrowserWindow | null = null

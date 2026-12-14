@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron'
-import { suspendMt5, resumeMt5 } from './processManager'
+import { killMt5, launchMt5, startMt5Blocker, stopMt5Blocker } from './processManager'
 import {
   createOverlayWindow, destroyOverlayWindow,
   getMainWindow, broadcastToOverlays,
@@ -35,19 +35,19 @@ export async function activateLock(
     return { success: false, message: 'Already locked.' }
   }
 
-  const suspend = await suspendMt5()
+  // ── Layer 1: Kill MT5 ─────────────────────────────────────────────────────
+  // Trade stays live — SL/TP are server-side on the broker.
+  const kill = await killMt5()
 
-  // Kill any configured blocked apps (distraction apps)
+  // Kill any configured distraction apps
   const { blockedApps } = getSettings()
   if (blockedApps.length > 0) {
     const { exec } = await import('child_process')
-    const { promisify } = await import('util')
-    const execA = promisify(exec)
     for (const name of blockedApps) {
       try {
-        if (process.platform === 'win32') await execA(`taskkill /F /IM "${name}"`)
-        else await execA(`pkill -x "${name.replace(/\.exe$/i, '')}"`)
-      } catch { /* not running — that's fine */ }
+        if (process.platform === 'win32') exec(`taskkill /F /IM "${name}" >nul 2>&1`)
+        else exec(`pkill -9 -x "${name.replace(/\.exe$/i, '')}" 2>/dev/null`)
+      } catch { /* not running */ }
     }
   }
 
@@ -56,10 +56,12 @@ export async function activateLock(
   state.lockedAt = Date.now()
   state.scheduledUnlockAt = scheduledUnlockAt
 
-  // Cover only the display MT5 is on
+  // Cover only the display MT5 was on
   await createOverlayWindow()
 
-  // Watch if MT5 moves to another screen (startMt5DisplayWatch is called inside createOverlayWindow)
+  // ── Layer 2: Start relaunch blocker ──────────────────────────────────────
+  // Kills MT5 the instant it reappears — from any source.
+  startMt5Blocker()
 
   const main = getMainWindow()
   if (main) main.hide()
@@ -73,7 +75,7 @@ export async function activateLock(
     }
   }
 
-  return { success: true, message: suspend.message }
+  return { success: true, message: kill.message }
 }
 
 export async function releaseLock(
@@ -97,8 +99,13 @@ export async function releaseLock(
     brokeDisc,
   })
 
-  await resumeMt5()
+  // Stop blocker FIRST so the relaunch isn't killed
+  stopMt5Blocker()
+
   destroyOverlayWindow()
+
+  // Relaunch MT5 so the trader can check their position
+  await launchMt5()
 
   const main = getMainWindow()
   if (main) {
@@ -123,7 +130,6 @@ export async function runUnlockCountdown(
     let remaining = seconds
     const interval = setInterval(() => {
       remaining--
-      // Broadcast to all overlay windows so the countdown shows everywhere
       broadcastToOverlays('lock:countdown-tick', remaining)
       if (remaining <= 0) {
         clearInterval(interval)

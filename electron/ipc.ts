@@ -9,7 +9,7 @@ import {
   getSettings, setSettings,
 } from './db'
 import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
-import { isMt5Running, suspendMt5, resumeMt5 } from './processManager'
+import { killMt5, launchMt5, isMt5Running, startMt5Blocker, stopMt5Blocker } from './processManager'
 import {
   getMainWindow, getOverlayWindow, getTimerWindow,
   createOverlayWindow, destroyOverlayWindow,
@@ -134,45 +134,50 @@ function stopPoller() {
 
 // ── Management window ─────────────────────────────────────────────────────────
 // Flow:
-//   1. Destroy overlay (fullscreen blocker gone — MT5 fully accessible)
-//   2. Resume MT5 process
-//   3. Show small floating timer widget in corner
-//   4. Count down (ticks sent to timer window)
-//   5. Destroy timer widget
-//   6. Suspend MT5 again
-//   7. Recreate overlay
+//   1. Stop relaunch blocker so MT5 can open
+//   2. Destroy overlay
+//   3. Launch MT5
+//   4. Show corner timer
+//   5. Count down
+//   6. Kill MT5 again
+//   7. Restart blocker
+//   8. Recreate overlay
 
 async function runManagementWindow(trade: Trade, action: string): Promise<void> {
   const { managementCountdownSeconds } = getSettings()
 
-  // 1. Take down the fullscreen overlay
+  // 1. Stop blocker so MT5 can open
+  stopMt5Blocker()
+
+  // 2. Take down the fullscreen overlay
   destroyOverlayWindow()
 
-  // 2. Resume MT5 so the trader can interact with it
-  await resumeMt5()
+  // 3. Launch MT5
+  await launchMt5()
 
-  // 3. Show corner timer
+  // 4. Show corner timer
   createTimerWindow(trade.symbol, action)
 
-  // 4. Count down — send ticks to the timer widget
+  // 5. Count down
   await new Promise<void>((resolve) => {
     let remaining = managementCountdownSeconds
     const interval = setInterval(() => {
       remaining--
       getTimerWindow()?.webContents.send('management:tick', remaining)
-      if (remaining <= 0) {
-        clearInterval(interval)
-        resolve()
-      }
+      if (remaining <= 0) { clearInterval(interval); resolve() }
     }, 1000)
   })
-  // 5. Destroy timer widget
+
+  // 6. Destroy timer widget
   destroyTimerWindow()
 
-  // 6. Re-suspend MT5
-  await suspendMt5()
+  // 7. Kill MT5 again
+  await killMt5()
 
-  // 7. Bring the full overlay back
+  // 8. Restart relaunch blocker
+  startMt5Blocker()
+
+  // 9. Bring the full overlay back
   createOverlayWindow()
 }
 
@@ -230,8 +235,8 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.MT5_POLL_STOP,       ()                   => { stopPoller();  return { success: true } })
 
   // Process
-  ipcMain.handle(IPC.PROCESS_SUSPEND, () => suspendMt5())
-  ipcMain.handle(IPC.PROCESS_RESUME,  () => resumeMt5())
+  ipcMain.handle(IPC.PROCESS_SUSPEND, () => killMt5())
+  ipcMain.handle(IPC.PROCESS_RESUME,  () => launchMt5())
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
   // Kill / launch any app by name or path
