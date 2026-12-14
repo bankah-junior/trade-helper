@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   lockStart:        (tradeId: string, scheduledUnlockAt: number | null) => ipcRenderer.invoke(IPC.LOCK_START, tradeId, scheduledUnlockAt),
   lockRelease:      (tradeId: string, reason: string, note: string)     => ipcRenderer.invoke(IPC.LOCK_RELEASE, tradeId, reason, note),
   lockStatus:       ()                                                   => ipcRenderer.invoke(IPC.LOCK_STATUS),
-  managementStart:  ()                                                   => ipcRenderer.invoke(IPC.MANAGEMENT_START),
+  managementStart:  (action: string) => ipcRenderer.invoke(IPC.MANAGEMENT_START, action),
 
   saveTrade:      (trade: unknown)             => ipcRenderer.invoke(IPC.TRADE_SAVE, trade),
   getActiveTrade: ()                           => ipcRenderer.invoke(IPC.TRADE_GET_ACTIVE),

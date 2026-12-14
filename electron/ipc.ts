@@ -10,7 +10,11 @@ import {
 } from './db'
 import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
 import { isMt5Running, suspendMt5, resumeMt5 } from './processManager'
-import { getMainWindow, getOverlayWindow } from './main'
+import {
+  getMainWindow, getOverlayWindow, getTimerWindow,
+  createOverlayWindow, destroyOverlayWindow,
+  createTimerWindow, destroyTimerWindow,
+} from './main'
 
 // ── Python bridge ─────────────────────────────────────────────────────────────
 
@@ -43,45 +47,37 @@ function startPoller() {
   pollTimer = setInterval(async () => {
     const lockState = getLockState()
 
-    // ── While locked: check if the locked position closed in MT5 ──────────────
+    // ── While locked: watch for auto-close (SL/TP hit) ───────────────────────
     if (lockState.isLocked && lockState.tradeId) {
+      // Skip while management window is open (MT5 is intentionally live)
+      if (getTimerWindow()) return
+
       const trade = getActiveTrade()
       if (!trade) return
 
-      // We need the ticket — stored when we locked, or we look it up by symbol
-      // For simplicity: poll all positions and check if our symbol/ticket is gone
       const positions = await runBridge(['poll']) as Mt5Position[] | { error: string }
       if ('error' in positions) return
 
-      // Check if the active trade's symbol is still open
       const stillOpen = positions.some(p =>
         p.symbol === trade.symbol &&
         Math.abs(p.entryPrice - trade.entryPrice) < 0.001
       )
 
       if (!stillOpen) {
-        // Position closed — determine reason via check_closed
-        // We need the ticket. Since we don't store it, use the history approach
         const closeResult = await runBridge([
-          'check_closed',
-          '0',  // ticket 0 → bridge will scan history by symbol instead
-          String(trade.entryPrice),
-          String(trade.stopLoss),
-          String(trade.takeProfit),
-          trade.direction,
-          trade.symbol,
+          'check_closed', '0',
+          String(trade.entryPrice), String(trade.stopLoss),
+          String(trade.takeProfit), trade.direction, trade.symbol,
         ]) as Mt5CloseResult | { error: string }
 
         if ('error' in closeResult) return
 
-        const reason: UnlockReason = closeResult.reason === 'tp_hit' ? 'tp_hit'
-          : closeResult.reason === 'sl_hit' ? 'sl_hit'
-          : 'manual_close'
+        const reason: UnlockReason =
+          closeResult.reason === 'tp_hit' ? 'tp_hit' :
+          closeResult.reason === 'sl_hit' ? 'sl_hit' : 'manual_close'
 
-        // Auto-release lock
         await releaseLock(trade.id, reason, `Auto-detected: ${reason.replace('_', ' ')}`, false)
 
-        // Notify overlay and main window
         const overlay = getOverlayWindow()
         if (overlay) overlay.webContents.send(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
 
@@ -91,7 +87,7 @@ function startPoller() {
       return
     }
 
-    // ── Not locked: check for new positions ───────────────────────────────────
+    // ── Not locked: watch for new positions ───────────────────────────────────
     const result = await runBridge(['poll']) as Mt5Position[] | { error: string }
     if ('error' in result) return
 
@@ -118,8 +114,7 @@ function startPoller() {
 function notifyNewPosition(pos: Mt5Position) {
   const main = getMainWindow()
   if (main) {
-    main.show()
-    main.focus()
+    main.show(); main.focus()
     main.webContents.send(IPC.NEW_POSITION_DETECTED, pos)
   } else if (Notification.isSupported()) {
     const n = new Notification({
@@ -137,25 +132,51 @@ function stopPoller() {
   initialScanDone = false
 }
 
-// ── Management countdown ──────────────────────────────────────────────────────
-// Resumes MT5 briefly for the trader to adjust, then re-suspends
+// ── Management window ─────────────────────────────────────────────────────────
+// Flow:
+//   1. Destroy overlay (fullscreen blocker gone — MT5 fully accessible)
+//   2. Resume MT5 process
+//   3. Show small floating timer widget in corner
+//   4. Count down (ticks sent to timer window)
+//   5. Destroy timer widget
+//   6. Suspend MT5 again
+//   7. Recreate overlay
 
-async function runManagementWindow(seconds: number): Promise<void> {
+async function runManagementWindow(trade: Trade, action: string): Promise<void> {
+  const { managementCountdownSeconds } = getSettings()
+
+  // 1. Take down the fullscreen overlay
+  destroyOverlayWindow()
+
+  // 2. Resume MT5 so the trader can interact with it
   await resumeMt5()
-  const overlay = getOverlayWindow()
 
-  return new Promise((resolve) => {
-    let remaining = seconds
-    const interval = setInterval(async () => {
+  // 3. Show corner timer
+  createTimerWindow(trade.symbol, action)
+
+  // 4. Count down
+  await new Promise<void>((resolve) => {
+    let remaining = managementCountdownSeconds
+    const timer = getTimerWindow()
+
+    const interval = setInterval(() => {
       remaining--
-      overlay?.webContents.send('management:tick', remaining)
+      timer?.webContents.send('management:tick', remaining)
       if (remaining <= 0) {
         clearInterval(interval)
-        await suspendMt5()
         resolve()
       }
     }, 1000)
   })
+
+  // 5. Destroy timer widget
+  destroyTimerWindow()
+
+  // 6. Re-suspend MT5
+  await suspendMt5()
+
+  // 7. Bring the full overlay back
+  createOverlayWindow()
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
@@ -174,17 +195,26 @@ export function setupIpcHandlers() {
 
   ipcMain.handle(IPC.LOCK_STATUS, () => getLockState())
 
-  // Management — brief resume window, then re-suspend
-  ipcMain.handle(IPC.MANAGEMENT_START, async () => {
-    const { managementCountdownSeconds } = getSettings()
-    await runManagementWindow(managementCountdownSeconds)
+  // Management — close overlay, resume MT5, show timer, re-lock when done
+  ipcMain.handle(IPC.MANAGEMENT_START, async (_e, action: string) => {
+    const trade = getActiveTrade()
+    if (!trade) return { success: false, error: 'No active trade' }
+
+    // Profit gate: check current P&L before allowing management
+    const tickResult = await runBridge(['tick', trade.symbol]) as { bid: number; ask: number; profit: number | null } | { error: string }
+    if (!('error' in tickResult) && tickResult.profit !== null && tickResult.profit <= 0) {
+      return { success: false, error: 'Position must be in profit before you can manage it.' }
+    }
+
+    // Run async — don't await here so IPC returns immediately
+    runManagementWindow(trade, action).catch(console.error)
     return { success: true }
   })
 
   // Trades
-  ipcMain.handle(IPC.TRADE_SAVE,       (_e, t: Trade)                    => { saveTrade(t); return { success: true } })
-  ipcMain.handle(IPC.TRADE_GET_ACTIVE, ()                                 => getActiveTrade())
-  ipcMain.handle(IPC.TRADE_GET_ALL,    ()                                 => getAllTrades())
+  ipcMain.handle(IPC.TRADE_SAVE,       (_e, t: Trade)                     => { saveTrade(t); return { success: true } })
+  ipcMain.handle(IPC.TRADE_GET_ACTIVE, ()                                  => getActiveTrade())
+  ipcMain.handle(IPC.TRADE_GET_ALL,    ()                                  => getAllTrades())
   ipcMain.handle(IPC.TRADE_UPDATE,     (_e, id: string, p: Partial<Trade>) => { updateTrade(id, p); return { success: true } })
 
   // Journal
@@ -193,8 +223,8 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.JOURNAL_DELETE,  (_e, ids: string[])   => { deleteJournalEntries(ids); return { success: true } })
 
   // Settings
-  ipcMain.handle(IPC.SETTINGS_GET, ()                             => getSettings())
-  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>)  => { setSettings(p); return { success: true } })
+  ipcMain.handle(IPC.SETTINGS_GET, ()                            => getSettings())
+  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>) => { setSettings(p); return { success: true } })
 
   // MT5 bridge
   ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridge(['positions']))
@@ -208,7 +238,7 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
   // Quit
-  ipcMain.handle('app:quit', () => { app.quit() })
+  ipcMain.handle('app:quit', () => app.quit())
 
   startPoller()
 }

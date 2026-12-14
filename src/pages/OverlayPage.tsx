@@ -17,7 +17,7 @@ const QUOTES = [
   "The trend is your friend until the end.",
 ]
 
-type Step = 'idle' | 'manage' | 'manage-countdown' | 'close' | 'countdown' | 'journal' | 'auto-closed'
+type Step = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
 
 export default function OverlayPage() {
   const [trade, setTrade]     = useState<Trade | null>(null)
@@ -27,8 +27,8 @@ export default function OverlayPage() {
   const [step, setStep] = useState<Step>('idle')
 
   // Management
-  const [manageAction, setManageAction] = useState('')
-  const [manageCountdown, setManageCountdown] = useState(0)
+  const [manageAction, setManageAction]   = useState('')
+  const [managingError, setManagingError] = useState('')
 
   // Close trade
   const [closeNote, setCloseNote]     = useState('')
@@ -46,14 +46,13 @@ export default function OverlayPage() {
   useEffect(() => {
     window.api.getActiveTrade().then(setTrade)
 
-    const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
-    const offManagement = window.api.onManagementTick(s => setManageCountdown(s))
-    const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
+    const offCountdown  = window.api.onCountdownTick(s => setCountdown(s))
+    const offAutoClose  = window.api.onAutoClose(({ reason, profit }) => {
       setAutoCloseReason(reason)
       setAutoCloseProfit(profit)
       setStep('auto-closed')
     })
-    return () => { offCountdown(); offManagement(); offAutoClose() }
+    return () => { offCountdown(); offAutoClose() }
   }, [])
 
   useEffect(() => {
@@ -64,9 +63,14 @@ export default function OverlayPage() {
 
   async function startManagement() {
     if (!manageAction) return
-    setStep('manage-countdown')
-    await window.api.managementStart()
-    // After management window, go back to locked screen
+    setManagingError('')
+    const result = await window.api.managementStart(manageAction)
+    if (!result.success) {
+      setManagingError(result.error ?? 'Could not start management.')
+      return
+    }
+    // Overlay will be destroyed and recreated by main process
+    // Nothing else to do here — the timer window handles the countdown
     setStep('idle')
     setManageAction('')
   }
@@ -129,49 +133,39 @@ export default function OverlayPage() {
         <div className="unlock-modal">
           <h2>Position Management</h2>
           <p style={{ color:'#94a3b8', fontSize:14, marginBottom:20 }}>
-            MT5 will unlock for <strong style={{ color:'#f1f5f9' }}>30 seconds</strong> so you can adjust. It re-locks automatically.
+            MT5 unlocks for <strong style={{ color:'#f1f5f9' }}>30 seconds</strong> so you can adjust. The overlay closes and a timer appears in the corner. It re-locks when time is up.
           </p>
 
+          {managingError && (
+            <div style={{ display:'flex', gap:8, background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.3)', borderRadius:8, padding:'10px 14px', color:'#ef4444', fontSize:13, marginBottom:16 }}>
+              {managingError}
+            </div>
+          )}
+
           {[
-            { value: 'breakeven',    label: '⚖️  Move SL to Breakeven',         desc: 'Lock in a risk-free trade' },
-            { value: 'trail_stop',   label: '📐 Adjust Trail Stop',              desc: 'Follow price with your SL' },
-            { value: 'partial_close',label: '✂️  Partial Close',                 desc: 'Take some profit, let the rest run' },
+            { value: 'breakeven',     label: '⚖️  Move SL to Breakeven',  desc: 'Lock in a risk-free trade' },
+            { value: 'trail_stop',    label: '📐 Adjust Trail Stop',       desc: 'Follow price with your SL' },
+            { value: 'partial_close', label: '✂️  Partial Close',          desc: 'Take some profit, let the rest run' },
           ].map(o => (
             <button key={o.value}
               className={`reason-btn${manageAction === o.value ? ' selected' : ''}`}
-              onClick={() => setManageAction(o.value)}>
+              onClick={() => { setManageAction(o.value); setManagingError('') }}>
               <span style={{ display:'block', fontWeight:700 }}>{o.label}</span>
               <span style={{ display:'block', fontSize:12, color:'#64748b', marginTop:2 }}>{o.desc}</span>
             </button>
           ))}
 
           <div style={{ display:'flex', gap:12, marginTop:20 }}>
-            <button className="btn-cancel" onClick={() => { setStep('idle'); setManageAction('') }}>
+            <button className="btn-cancel" onClick={() => { setStep('idle'); setManageAction(''); setManagingError('') }}>
               Cancel
             </button>
             <button
               className={`btn-confirm${!manageAction ? ' disabled' : ''}`}
               onClick={startManagement}
               disabled={!manageAction}>
-              Unlock MT5 for 30s
+              Unlock MT5
             </button>
           </div>
-        </div>
-      )}
-
-      {/* ── MANAGE COUNTDOWN — MT5 is live, go adjust it ── */}
-      {step === 'manage-countdown' && (
-        <div className="unlock-modal" style={{ textAlign:'center' }}>
-          <div className="countdown-circle" style={{ borderColor:'#f59e0b', color:'#f59e0b' }}>
-            {manageCountdown}
-          </div>
-          <h2>MT5 is unlocked</h2>
-          <p style={{ color:'#94a3b8', marginTop:8 }}>
-            Make your adjustment now. MT5 re-locks when the timer hits zero.
-          </p>
-          <p style={{ color:'#f59e0b', marginTop:12, fontWeight:600 }}>
-            Only adjust what you planned. Don't close the trade.
-          </p>
         </div>
       )}
 
