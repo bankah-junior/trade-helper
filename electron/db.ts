@@ -10,6 +10,7 @@ const DEFAULTS: AppSettings = {
   theme: 'system',
   motivationalQuotes: true,
   pythonPath: 'python',
+  blockedApps: [],
 }
 
 interface DbData {

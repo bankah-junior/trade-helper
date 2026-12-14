@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Save, Moon, Sun, Monitor } from 'lucide-react'
+import { Save, Moon, Sun, Monitor, Plus, X } from 'lucide-react'
 import type { AppSettings } from '../../electron/types'
 
 const DEFAULT: AppSettings = {
@@ -9,6 +9,7 @@ const DEFAULT: AppSettings = {
   theme: 'system',
   motivationalQuotes: true,
   pythonPath: 'python',
+  blockedApps: [],
 }
 
 export default function SettingsPage() {
@@ -125,8 +126,19 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <button className="btn btn-primary" onClick={handleSave} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <Save size={16} />
+      {/* Blocked apps */}
+      <div className="card">
+        <h3 style={{ marginBottom: 8, fontWeight: 700 }}>Block apps when locked</h3>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+          These apps will be killed when you activate lock mode. Add process names (e.g. <code>chrome.exe</code>, <code>Discord.exe</code>).
+        </p>
+        <BlockedAppsList
+          apps={settings.blockedApps}
+          onChange={apps => setSettings(s => ({ ...s, blockedApps: apps }))}
+        />
+      </div>
+
+      <button className="btn btn-primary" onClick={handleSave} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>        <Save size={16} />
         {saved ? 'Saved ✓' : 'Save Settings'}
       </button>
 
@@ -140,6 +152,48 @@ export default function SettingsPage() {
         <span style={{ display: 'block', marginTop: 6 }}>
           On Windows, the uninstaller will offer to delete this file. On macOS/Linux, delete it manually to wipe all data.
         </span>
+      </div>
+    </div>
+  )
+}
+
+function BlockedAppsList({ apps, onChange }: { apps: string[]; onChange: (a: string[]) => void }) {
+  const [input, setInput] = useState('')
+
+  function add() {
+    const v = input.trim()
+    if (!v || apps.includes(v)) return
+    onChange([...apps, v])
+    setInput('')
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+        <input
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && add()}
+          placeholder="e.g. chrome.exe"
+          style={{ flex: 1, background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', color: 'var(--text-primary)', fontSize: 13, outline: 'none' }}
+        />
+        <button className="btn btn-primary" onClick={add} style={{ padding: '8px 14px' }}>
+          <Plus size={14} />
+        </button>
+      </div>
+      {apps.length === 0 && (
+        <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No apps configured — only MT5 is blocked.</p>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {apps.map(a => (
+          <span key={a} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 999, padding: '4px 10px 4px 12px', fontSize: 12, fontFamily: 'monospace' }}>
+            {a}
+            <button onClick={() => onChange(apps.filter(x => x !== a))}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 0 }}>
+              <X size={12} />
+            </button>
+          </span>
+        ))}
       </div>
     </div>
   )

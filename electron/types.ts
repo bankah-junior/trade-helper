@@ -35,11 +35,12 @@ export interface JournalEntry {
 
 export interface AppSettings {
   unlockCountdownSeconds: number
-  managementCountdownSeconds: number   // shorter — just enough to do the adjustment
+  managementCountdownSeconds: number
   mt5ProcessName: string
   theme: 'system' | 'dark' | 'light'
   motivationalQuotes: boolean
   pythonPath: string
+  blockedApps: string[]  // process names killed when lock activates e.g. ["chrome.exe","Discord.exe"]
 }
 
 export interface Mt5Position {
@@ -97,6 +98,10 @@ export const IPC = {
   PROCESS_SUSPEND: 'process:suspend',
   PROCESS_RESUME:  'process:resume',
   PROCESS_STATUS:  'process:status',
+
+  // App blocking — kill/launch other apps while locked
+  APP_KILL:   'app:kill',    // kill a process by name
+  APP_LAUNCH: 'app:launch',  // launch an app by full path
 
   // main → renderer push events
   NEW_POSITION_DETECTED: 'mt5:new-position',

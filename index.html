@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Trade Helper</title>
+    <script>
+      // Set data-window before React mounts to avoid CSS flash on overlay/timer windows
+      (function() {
+        var hash = window.location.hash || '';
+        var m = hash.match(/[?&]w=([^&]+)/);
+        if (m) document.body.setAttribute('data-window', m[1]);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -25,6 +25,9 @@ declare global {
       mt5PollStart(): Promise<{ success: boolean }>
       mt5PollStop(): Promise<{ success: boolean }>
 
+      appKill(processName: string): Promise<{ success: boolean; error?: string }>
+      appLaunch(appPath: string): Promise<{ success: boolean; error?: string }>
+
       suspendMt5(): Promise<{ success: boolean; message: string }>
       resumeMt5(): Promise<{ success: boolean; message: string }>
       mt5Status(): Promise<boolean>

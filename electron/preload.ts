@@ -24,7 +24,8 @@ contextBridge.exposeInMainWorld('api', {
   mt5PollStart:      ()                   => ipcRenderer.invoke(IPC.MT5_POLL_START),
   mt5PollStop:       ()                   => ipcRenderer.invoke(IPC.MT5_POLL_STOP),
 
-  suspendMt5: () => ipcRenderer.invoke(IPC.PROCESS_SUSPEND),
+  appKill:   (processName: string) => ipcRenderer.invoke(IPC.APP_KILL, processName),
+  appLaunch: (appPath: string)     => ipcRenderer.invoke(IPC.APP_LAUNCH, appPath),
   resumeMt5:  () => ipcRenderer.invoke(IPC.PROCESS_RESUME),
   mt5Status:  () => ipcRenderer.invoke(IPC.PROCESS_STATUS),
 

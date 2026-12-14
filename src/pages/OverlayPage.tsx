@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Lock, AlertTriangle, Settings2, X, CheckCircle2 } from 'lucide-react'
+import { Lock, Settings2, X, CheckCircle2, AlertTriangle } from 'lucide-react'
 import type { Trade } from '../../electron/types'
 import { formatDuration } from '../utils'
 import './OverlayPage.css'
@@ -20,40 +20,30 @@ const QUOTES = [
 type Step = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
 
 export default function OverlayPage() {
-  const [trade, setTrade]     = useState<Trade | null>(null)
+  const [trade, setTrade]   = useState<Trade | null>(null)
   const [elapsed, setElapsed] = useState(0)
-  const [quote]               = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
+  const [quote]             = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
+  const [step, setStep]     = useState<Step>('idle')
 
-  const [step, setStep] = useState<Step>('idle')
-
-  // Management
   const [manageAction, setManageAction]   = useState('')
   const [managingError, setManagingError] = useState('')
-
-  // Close trade
-  const [closeNote, setCloseNote]     = useState('')
-  const [countdown, setCountdown]     = useState(0)
-
-  // Journal
-  const [outcome, setOutcome]     = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
-  const [pnl, setPnl]             = useState('')
-  const [reflection, setReflection] = useState('')
-
-  // Auto-close
+  const [closeNote, setCloseNote]         = useState('')
+  const [countdown, setCountdown]         = useState(0)
+  const [outcome, setOutcome]             = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
+  const [pnl, setPnl]                     = useState('')
+  const [reflection, setReflection]       = useState('')
   const [autoCloseReason, setAutoCloseReason] = useState('')
   const [autoCloseProfit, setAutoCloseProfit] = useState<number | null>(null)
 
   useEffect(() => {
-    // Mark body so scoped CSS activates only in this window
     document.body.setAttribute('data-window', 'overlay')
     return () => document.body.removeAttribute('data-window')
   }, [])
 
   useEffect(() => {
     window.api.getActiveTrade().then(setTrade)
-
-    const offCountdown  = window.api.onCountdownTick(s => setCountdown(s))
-    const offAutoClose  = window.api.onAutoClose(({ reason, profit }) => {
+    const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
+    const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
       setAutoCloseReason(reason)
       setAutoCloseProfit(profit)
       setStep('auto-closed')
@@ -71,18 +61,12 @@ export default function OverlayPage() {
     if (!manageAction) return
     setManagingError('')
     const result = await window.api.managementStart(manageAction)
-    if (!result.success) {
-      setManagingError(result.error ?? 'Could not start management.')
-      return
-    }
-    // Overlay will be destroyed and recreated by main process
-    // Nothing else to do here — the timer window handles the countdown
-    setStep('idle')
-    setManageAction('')
+    if (!result.success) { setManagingError(result.error ?? 'Could not start management.'); return }
+    setStep('idle'); setManageAction('')
   }
 
   async function confirmClose() {
-    if (!trade || !closeNote.trim()) return
+    if (!trade || closeNote.trim().length < 20) return
     setStep('countdown')
     await window.api.lockRelease(trade.id, 'manual_close', closeNote)
     setStep('journal')
@@ -92,197 +76,213 @@ export default function OverlayPage() {
     if (!trade) return
     await window.api.saveJournal({
       id: `${trade.id}-journal`, tradeId: trade.id,
-      outcome, pnl: pnl ? Number(pnl) : null,
-      reflection, createdAt: Date.now(),
+      outcome, pnl: pnl ? Number(pnl) : null, reflection, createdAt: Date.now(),
     })
   }
 
   if (!trade) return (
-    <div className="overlay">
-      <Lock size={48} color="#3b82f6" />
-      <p style={{ marginTop: 16, color: '#94a3b8' }}>Connecting...</p>
+    <div className="ov-root ov-connecting">
+      <Lock size={40} color="#3b82f6" />
+      <span>Connecting...</span>
     </div>
   )
 
   return (
-    <div className="overlay">
+    <div className="ov-root">
 
-      {/* ── IDLE ── */}
+      {/* ══ IDLE ══════════════════════════════════════════════════════════════ */}
       {step === 'idle' && (
-        <div className="overlay-idle">
-          <div className="overlay-lock-badge"><Lock size={32} color="#3b82f6" /></div>
-          <h1 className="overlay-title">TRADE IS RUNNING</h1>
-          <div className="overlay-symbol">
-            <span className="symbol-name">{trade.symbol}</span>
-            <span className={`direction-badge ${trade.direction.toLowerCase()}`}>{trade.direction}</span>
-          </div>
-          <p className="overlay-quote">"{quote}"</p>
-          <div className="overlay-timer">{formatDuration(elapsed)}</div>
-          {trade.notes && (
-            <div className="overlay-plan"><strong>Your plan: </strong>{trade.notes}</div>
-          )}
-          <div className="overlay-actions">
-            <button className="action-btn manage-btn" onClick={() => setStep('manage')}>
-              <Settings2 size={15} />
-              Manage Position
-            </button>
-            <button className="action-btn close-btn" onClick={() => setStep('close')}>
-              <X size={15} />
-              Close Trade
-            </button>
-          </div>
-        </div>
-      )}
+        <div className="ov-idle">
 
-      {/* ── MANAGE — pick action ── */}
-      {step === 'manage' && (
-        <div className="unlock-modal">
-          <h2>Position Management</h2>
-          <p style={{ color:'#94a3b8', fontSize:14, marginBottom:20 }}>
-            MT5 unlocks for <strong style={{ color:'#f1f5f9' }}>30 seconds</strong> so you can adjust. The overlay closes and a timer appears in the corner. It re-locks when time is up.
-          </p>
-
-          {managingError && (
-            <div style={{ display:'flex', gap:8, background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.3)', borderRadius:8, padding:'10px 14px', color:'#ef4444', fontSize:13, marginBottom:16 }}>
-              {managingError}
+          {/* Top strip */}
+          <div className="ov-topbar">
+            <div className="ov-topbar-left">
+              <span className="ov-pulse" />
+              <span className="ov-topbar-label">LOCKED</span>
             </div>
-          )}
+            <div className="ov-topbar-right">{formatDuration(elapsed)}</div>
+          </div>
 
-          {[
-            { value: 'breakeven',     label: '⚖️  Move SL to Breakeven',  desc: 'Lock in a risk-free trade' },
-            { value: 'trail_stop',    label: '📐 Adjust Trail Stop',       desc: 'Follow price with your SL' },
-            { value: 'partial_close', label: '✂️  Partial Close',          desc: 'Take some profit, let the rest run' },
-          ].map(o => (
-            <button key={o.value}
-              className={`reason-btn${manageAction === o.value ? ' selected' : ''}`}
-              onClick={() => { setManageAction(o.value); setManagingError('') }}>
-              <span style={{ display:'block', fontWeight:700 }}>{o.label}</span>
-              <span style={{ display:'block', fontSize:12, color:'#64748b', marginTop:2 }}>{o.desc}</span>
-            </button>
-          ))}
+          {/* Centre hero */}
+          <div className="ov-hero">
+            <div className="ov-lock-ring">
+              <Lock size={36} color="#3b82f6" strokeWidth={1.5} />
+            </div>
 
-          <div style={{ display:'flex', gap:12, marginTop:20 }}>
-            <button className="btn-cancel" onClick={() => { setStep('idle'); setManageAction(''); setManagingError('') }}>
-              Cancel
+            <div className="ov-trade-identity">
+              <span className="ov-symbol">{trade.symbol}</span>
+              <span className={`ov-direction ov-direction--${trade.direction.toLowerCase()}`}>
+                {trade.direction}
+              </span>
+            </div>
+
+            <p className="ov-quote">"{quote}"</p>
+
+            {trade.notes && (
+              <div className="ov-plan">
+                <span className="ov-plan-label">Your plan</span>
+                <span className="ov-plan-text">{trade.notes}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom action strip */}
+          <div className="ov-bottombar">
+            <button className="ov-btn ov-btn--manage" onClick={() => setStep('manage')}>
+              <Settings2 size={14} /> Manage Position
             </button>
-            <button
-              className={`btn-confirm${!manageAction ? ' disabled' : ''}`}
-              onClick={startManagement}
-              disabled={!manageAction}>
-              Unlock MT5
+            <button className="ov-btn ov-btn--close" onClick={() => setStep('close')}>
+              <X size={14} /> Close Trade
             </button>
           </div>
         </div>
       )}
 
-      {/* ── CLOSE — mandatory reason ── */}
-      {step === 'close' && (
-        <div className="unlock-modal">
-          <h2>Close the Trade</h2>
-          <p style={{ color:'#94a3b8', fontSize:14, marginBottom:20 }}>
-            You must write your reason. No reason, no exit.
-          </p>
-
-          <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>
-            Why are you closing this trade? *
-          </label>
-          <textarea
-            className="unlock-textarea"
-            placeholder="e.g. Setup invalidated — price broke key structure level. Not fear-based."
-            value={closeNote}
-            onChange={e => setCloseNote(e.target.value)}
-            style={{ minHeight: 100 }}
-          />
-
-          {closeNote.trim().length > 0 && closeNote.trim().length < 20 && (
-            <p style={{ color:'#f59e0b', fontSize:12, marginTop:6 }}>
-              Be more specific — at least 20 characters.
+      {/* ══ MANAGE ═════════════════════════════════════════════════════════════ */}
+      {step === 'manage' && (
+        <div className="ov-modal-wrap">
+          <div className="ov-modal">
+            <h2 className="ov-modal-title">Position Management</h2>
+            <p className="ov-modal-sub">
+              MT5 unlocks for <strong>30 seconds</strong>. The overlay closes and a timer appears in the corner. It re-locks when time is up.
             </p>
-          )}
 
-          <div style={{ display:'flex', gap:12, marginTop:20 }}>
-            <button className="btn-cancel" onClick={() => { setStep('idle'); setCloseNote('') }}>
-              Cancel — stay in trade
-            </button>
-            <button
-              className={`btn-confirm${closeNote.trim().length < 20 ? ' disabled' : ''}`}
-              onClick={confirmClose}
-              disabled={closeNote.trim().length < 20}>
-              Confirm Close
-            </button>
-          </div>
-        </div>
-      )}
+            {managingError && (
+              <div className="ov-error">{managingError}</div>
+            )}
 
-      {/* ── COUNTDOWN (close) ── */}
-      {step === 'countdown' && (
-        <div className="unlock-modal" style={{ textAlign:'center' }}>
-          <div className="countdown-circle">{countdown}</div>
-          <h2>Cooling off period</h2>
-          <p style={{ color:'#94a3b8', marginTop:8 }}>Last chance to reconsider.</p>
-        </div>
-      )}
-
-      {/* ── AUTO-CLOSED ── */}
-      {step === 'auto-closed' && (
-        <div className="unlock-modal" style={{ textAlign:'center' }}>
-          <CheckCircle2 size={52} color={autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444'} style={{ margin:'0 auto 20px' }} />
-          <h2 style={{ color: autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
-            {autoCloseReason === 'tp_hit' ? '🎯 Take Profit Hit!' : '🛑 Stop Loss Hit'}
-          </h2>
-          <p style={{ color:'#94a3b8', marginTop:8, marginBottom:4 }}>
-            {autoCloseReason === 'tp_hit'
-              ? 'You let the trade run to its target. That\'s discipline.'
-              : 'Your risk was managed. The stop did its job.'}
-          </p>
-          {autoCloseProfit !== null && (
-            <p style={{ fontSize:28, fontWeight:800, color: autoCloseProfit >= 0 ? '#22c55e' : '#ef4444', margin:'16px 0' }}>
-              {autoCloseProfit >= 0 ? '+' : ''}{autoCloseProfit.toFixed(2)}
-            </p>
-          )}
-          <button className="btn-confirm" style={{ marginTop:8 }} onClick={() => setStep('journal')}>
-            Journal this trade
-          </button>
-        </div>
-      )}
-
-      {/* ── JOURNAL ── */}
-      {step === 'journal' && (
-        <div className="unlock-modal">
-          <h2>Quick Journal</h2>
-          <p style={{ color:'#94a3b8', marginBottom:20, fontSize:14 }}>30 seconds. Future you will thank you.</p>
-
-          <div style={{ marginBottom:16 }}>
-            <label style={{ display:'block', marginBottom:8, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>Outcome</label>
-            <div style={{ display:'flex', gap:8 }}>
-              {(['win','loss','breakeven','unknown'] as const).map(o => (
-                <button key={o} onClick={() => setOutcome(o)} style={{
-                  flex:1, padding:'10px 6px', borderRadius:8, border:'none',
-                  fontWeight:700, fontSize:12, cursor:'pointer',
-                  background: outcome===o ? (o==='win'?'#22c55e':o==='loss'?'#ef4444':'#f59e0b') : 'var(--bg-input)',
-                  color: outcome===o ? 'white' : '#94a3b8',
-                }}>{o.toUpperCase()}</button>
+            <div className="ov-manage-options">
+              {[
+                { value: 'breakeven',     emoji: '⚖️', label: 'Move to Breakeven',  desc: 'Lock in a risk-free trade' },
+                { value: 'trail_stop',    emoji: '📐', label: 'Adjust Trail Stop',   desc: 'Follow price with your SL' },
+                { value: 'partial_close', emoji: '✂️', label: 'Partial Close',       desc: 'Take profit, let the rest run' },
+              ].map(o => (
+                <button key={o.value}
+                  className={`ov-manage-opt${manageAction === o.value ? ' selected' : ''}`}
+                  onClick={() => { setManageAction(o.value); setManagingError('') }}>
+                  <span className="ov-manage-opt-emoji">{o.emoji}</span>
+                  <span className="ov-manage-opt-body">
+                    <span className="ov-manage-opt-label">{o.label}</span>
+                    <span className="ov-manage-opt-desc">{o.desc}</span>
+                  </span>
+                </button>
               ))}
             </div>
-          </div>
 
-          <div style={{ marginBottom:16 }}>
-            <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>P&amp;L (optional)</label>
-            <input type="number" className="unlock-input" placeholder="e.g. 45.20"
-              value={pnl} onChange={e => setPnl(e.target.value)} />
+            <div className="ov-modal-actions">
+              <button className="ov-btn ov-btn--ghost" onClick={() => { setStep('idle'); setManageAction(''); setManagingError('') }}>
+                Cancel
+              </button>
+              <button className={`ov-btn ov-btn--primary${!manageAction ? ' disabled' : ''}`}
+                onClick={startManagement} disabled={!manageAction}>
+                Unlock MT5
+              </button>
+            </div>
           </div>
-
-          <div style={{ marginBottom:20 }}>
-            <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>Reflection</label>
-            <textarea className="unlock-textarea" placeholder="What did you learn? Did you follow your plan?"
-              value={reflection} onChange={e => setReflection(e.target.value)} />
-          </div>
-
-          <button className="btn-confirm" style={{ width:'100%' }} onClick={submitJournal}>
-            Save &amp; Close
-          </button>
         </div>
       )}
+
+      {/* ══ CLOSE ══════════════════════════════════════════════════════════════ */}
+      {step === 'close' && (
+        <div className="ov-modal-wrap">
+          <div className="ov-modal">
+            <h2 className="ov-modal-title">Close the Trade</h2>
+            <p className="ov-modal-sub">Write your reason. No reason, no exit.</p>
+
+            <label className="ov-field-label">Why are you closing? *</label>
+            <textarea className="ov-textarea"
+              placeholder="e.g. Setup invalidated — price broke key structure level. Not fear-based."
+              value={closeNote} onChange={e => setCloseNote(e.target.value)} />
+
+            {closeNote.trim().length > 0 && closeNote.trim().length < 20 && (
+              <p className="ov-hint-warn">Be more specific — at least 20 characters.</p>
+            )}
+
+            <div className="ov-modal-actions">
+              <button className="ov-btn ov-btn--ghost" onClick={() => { setStep('idle'); setCloseNote('') }}>
+                Cancel
+              </button>
+              <button className={`ov-btn ov-btn--danger${closeNote.trim().length < 20 ? ' disabled' : ''}`}
+                onClick={confirmClose} disabled={closeNote.trim().length < 20}>
+                Confirm Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ══ COUNTDOWN ══════════════════════════════════════════════════════════ */}
+      {step === 'countdown' && (
+        <div className="ov-modal-wrap">
+          <div className="ov-modal" style={{ textAlign: 'center' }}>
+            <div className="ov-countdown">{countdown}</div>
+            <h2 className="ov-modal-title">Cooling off period</h2>
+            <p className="ov-modal-sub">Last chance to reconsider.</p>
+          </div>
+        </div>
+      )}
+
+      {/* ══ AUTO-CLOSED ════════════════════════════════════════════════════════ */}
+      {step === 'auto-closed' && (
+        <div className="ov-modal-wrap">
+          <div className="ov-modal" style={{ textAlign: 'center' }}>
+            <CheckCircle2 size={56}
+              color={autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444'}
+              style={{ margin: '0 auto 20px' }} />
+            <h2 className="ov-modal-title" style={{ color: autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
+              {autoCloseReason === 'tp_hit' ? '🎯 Take Profit Hit!' : '🛑 Stop Loss Hit'}
+            </h2>
+            <p className="ov-modal-sub" style={{ marginBottom: 8 }}>
+              {autoCloseReason === 'tp_hit'
+                ? "You let the trade run to its target. That's discipline."
+                : 'Your risk was managed. The stop did its job.'}
+            </p>
+            {autoCloseProfit !== null && (
+              <div className="ov-auto-pnl" style={{ color: autoCloseProfit >= 0 ? '#22c55e' : '#ef4444' }}>
+                {autoCloseProfit >= 0 ? '+' : ''}{autoCloseProfit.toFixed(2)}
+              </div>
+            )}
+            <button className="ov-btn ov-btn--primary" style={{ marginTop: 24, width: '100%' }}
+              onClick={() => setStep('journal')}>
+              Journal this trade
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ══ JOURNAL ════════════════════════════════════════════════════════════ */}
+      {step === 'journal' && (
+        <div className="ov-modal-wrap">
+          <div className="ov-modal">
+            <h2 className="ov-modal-title">Quick Journal</h2>
+            <p className="ov-modal-sub">30 seconds. Future you will thank you.</p>
+
+            <label className="ov-field-label">Outcome</label>
+            <div className="ov-outcome-row">
+              {(['win','loss','breakeven','unknown'] as const).map(o => (
+                <button key={o} onClick={() => setOutcome(o)}
+                  className={`ov-outcome-btn ov-outcome-btn--${o}${outcome === o ? ' selected' : ''}`}>
+                  {o.toUpperCase()}
+                </button>
+              ))}
+            </div>
+
+            <label className="ov-field-label" style={{ marginTop: 14 }}>P&amp;L (optional)</label>
+            <input type="number" className="ov-input" placeholder="e.g. 45.20"
+              value={pnl} onChange={e => setPnl(e.target.value)} />
+
+            <label className="ov-field-label" style={{ marginTop: 14 }}>Reflection</label>
+            <textarea className="ov-textarea" placeholder="What did you learn? Did you follow your plan?"
+              value={reflection} onChange={e => setReflection(e.target.value)} />
+
+            <button className="ov-btn ov-btn--primary" style={{ marginTop: 20, width: '100%' }}
+              onClick={submitJournal}>
+              Save &amp; Close
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   )
 }

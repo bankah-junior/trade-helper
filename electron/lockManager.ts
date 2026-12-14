@@ -4,7 +4,7 @@ import {
   createOverlayWindow, destroyOverlayWindow,
   getMainWindow, broadcastToOverlays,
 } from './main'
-import { updateTrade } from './db'
+import { updateTrade, getSettings } from './db'
 import type { UnlockReason } from './types'
 
 interface LockState {
@@ -36,6 +36,20 @@ export async function activateLock(
   }
 
   const suspend = await suspendMt5()
+
+  // Kill any configured blocked apps (distraction apps)
+  const { blockedApps } = getSettings()
+  if (blockedApps.length > 0) {
+    const { exec } = await import('child_process')
+    const { promisify } = await import('util')
+    const execA = promisify(exec)
+    for (const name of blockedApps) {
+      try {
+        if (process.platform === 'win32') await execA(`taskkill /F /IM "${name}"`)
+        else await execA(`pkill -x "${name.replace(/\.exe$/i, '')}"`)
+      } catch { /* not running — that's fine */ }
+    }
+  }
 
   state.isLocked = true
   state.tradeId = tradeId

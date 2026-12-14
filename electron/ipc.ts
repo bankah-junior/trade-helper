@@ -234,6 +234,33 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.PROCESS_RESUME,  () => resumeMt5())
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
+  // Kill / launch any app by name or path
+  ipcMain.handle(IPC.APP_KILL, async (_e, processName: string) => {
+    const { exec } = await import('child_process')
+    const { promisify } = await import('util')
+    const execA = promisify(exec)
+    try {
+      if (process.platform === 'win32') {
+        await execA(`taskkill /F /IM "${processName}"`)
+      } else {
+        await execA(`pkill -x "${processName.replace(/\.exe$/i, '')}"`)
+      }
+      return { success: true }
+    } catch (e) {
+      return { success: false, error: String(e) }
+    }
+  })
+
+  ipcMain.handle(IPC.APP_LAUNCH, async (_e, appPath: string) => {
+    try {
+      const { spawn } = await import('child_process')
+      spawn(appPath, [], { detached: true, stdio: 'ignore' }).unref()
+      return { success: true }
+    } catch (e) {
+      return { success: false, error: String(e) }
+    }
+  })
+
   // Quit
   ipcMain.handle('app:quit', () => app.quit())
 

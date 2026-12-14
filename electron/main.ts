@@ -87,9 +87,11 @@ function createMainWindow() {
 // ── Overlay — covers only the display MT5 is on ───────────────────────────────
 
 function buildOverlayUrl(): string {
+  // The ?w=overlay param lets us set data-window BEFORE React mounts,
+  // eliminating the flash of unstyled content on secondary displays
   return isDev
-    ? 'http://localhost:5173/#/overlay'
-    : `file://${path.join(__dirname, '../dist/index.html')}#/overlay`
+    ? 'http://localhost:5173/#/overlay?w=overlay'
+    : `file://${path.join(__dirname, '../dist/index.html')}#/overlay?w=overlay`
 }
 
 function getDisplayForPoint(x: number, y: number): Electron.Display {
