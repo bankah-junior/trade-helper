@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Lock, AlertTriangle } from 'lucide-react'
+import { Lock, AlertTriangle, Settings2, X, CheckCircle2 } from 'lucide-react'
 import type { Trade } from '../../electron/types'
 import { formatDuration } from '../utils'
 import './OverlayPage.css'
@@ -17,23 +17,43 @@ const QUOTES = [
   "The trend is your friend until the end.",
 ]
 
+type Step = 'idle' | 'manage' | 'manage-countdown' | 'close' | 'countdown' | 'journal' | 'auto-closed'
+
 export default function OverlayPage() {
   const [trade, setTrade]     = useState<Trade | null>(null)
   const [elapsed, setElapsed] = useState(0)
   const [quote]               = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
-  const [countdown, setCountdown] = useState(0)
 
-  const [step, setStep]           = useState<'idle'|'choose'|'countdown'|'journal'>('idle')
-  const [unlockReason, setUnlockReason] = useState('')
-  const [unlockNote, setUnlockNote]     = useState('')
-  const [outcome, setOutcome]           = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
-  const [pnl, setPnl]                   = useState('')
-  const [reflection, setReflection]     = useState('')
+  const [step, setStep] = useState<Step>('idle')
+
+  // Management
+  const [manageAction, setManageAction] = useState('')
+  const [manageCountdown, setManageCountdown] = useState(0)
+
+  // Close trade
+  const [closeNote, setCloseNote]     = useState('')
+  const [countdown, setCountdown]     = useState(0)
+
+  // Journal
+  const [outcome, setOutcome]     = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
+  const [pnl, setPnl]             = useState('')
+  const [reflection, setReflection] = useState('')
+
+  // Auto-close
+  const [autoCloseReason, setAutoCloseReason] = useState('')
+  const [autoCloseProfit, setAutoCloseProfit] = useState<number | null>(null)
 
   useEffect(() => {
     window.api.getActiveTrade().then(setTrade)
-    const off = window.api.onCountdownTick(s => setCountdown(s))
-    return off
+
+    const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
+    const offManagement = window.api.onManagementTick(s => setManageCountdown(s))
+    const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
+      setAutoCloseReason(reason)
+      setAutoCloseProfit(profit)
+      setStep('auto-closed')
+    })
+    return () => { offCountdown(); offManagement(); offAutoClose() }
   }, [])
 
   useEffect(() => {
@@ -42,10 +62,19 @@ export default function OverlayPage() {
     return () => clearInterval(t)
   }, [trade])
 
-  async function proceedUnlock() {
-    if (!trade || !unlockReason || !unlockNote.trim()) return
+  async function startManagement() {
+    if (!manageAction) return
+    setStep('manage-countdown')
+    await window.api.managementStart()
+    // After management window, go back to locked screen
+    setStep('idle')
+    setManageAction('')
+  }
+
+  async function confirmClose() {
+    if (!trade || !closeNote.trim()) return
     setStep('countdown')
-    await window.api.lockRelease(trade.id, unlockReason, unlockNote)
+    await window.api.lockRelease(trade.id, 'manual_close', closeNote)
     setStep('journal')
   }
 
@@ -68,99 +97,152 @@ export default function OverlayPage() {
   return (
     <div className="overlay">
 
-      {/* ── IDLE — the main locked screen ── */}
+      {/* ── IDLE ── */}
       {step === 'idle' && (
         <div className="overlay-idle">
-          <div className="overlay-lock-badge">
-            <Lock size={32} color="#3b82f6" />
-          </div>
-
+          <div className="overlay-lock-badge"><Lock size={32} color="#3b82f6" /></div>
           <h1 className="overlay-title">TRADE IS RUNNING</h1>
-
           <div className="overlay-symbol">
             <span className="symbol-name">{trade.symbol}</span>
-            <span className={`direction-badge ${trade.direction.toLowerCase()}`}>
-              {trade.direction}
-            </span>
+            <span className={`direction-badge ${trade.direction.toLowerCase()}`}>{trade.direction}</span>
           </div>
-
           <p className="overlay-quote">"{quote}"</p>
-
           <div className="overlay-timer">{formatDuration(elapsed)}</div>
-
           {trade.notes && (
-            <div className="overlay-plan">
-              <strong>Your plan: </strong>{trade.notes}
-            </div>
+            <div className="overlay-plan"><strong>Your plan: </strong>{trade.notes}</div>
           )}
-
-          <button className="unlock-btn" onClick={() => setStep('choose')}>
-            <AlertTriangle size={13} />
-            Request Unlock
-          </button>
+          <div className="overlay-actions">
+            <button className="action-btn manage-btn" onClick={() => setStep('manage')}>
+              <Settings2 size={15} />
+              Manage Position
+            </button>
+            <button className="action-btn close-btn" onClick={() => setStep('close')}>
+              <X size={15} />
+              Close Trade
+            </button>
+          </div>
         </div>
       )}
 
-      {/* ── CHOOSE reason ── */}
-      {step === 'choose' && (
+      {/* ── MANAGE — pick action ── */}
+      {step === 'manage' && (
         <div className="unlock-modal">
-          <h2>Why are you unlocking?</h2>
-          <p style={{ color: '#94a3b8', marginBottom: 20, fontSize: 14 }}>Be honest. This gets logged.</p>
+          <h2>Position Management</h2>
+          <p style={{ color:'#94a3b8', fontSize:14, marginBottom:20 }}>
+            MT5 will unlock for <strong style={{ color:'#f1f5f9' }}>30 seconds</strong> so you can adjust. It re-locks automatically.
+          </p>
 
           {[
-            { value: 'tp_hit',                 label: '✅ Take profit hit' },
-            { value: 'sl_hit',                 label: '🛑 Stop loss hit' },
-            { value: 'manual_planned',          label: '📋 Planned exit (risk management)' },
-            { value: 'manual_discipline_break', label: '😰 I\'m scared / being emotional' },
+            { value: 'breakeven',    label: '⚖️  Move SL to Breakeven',         desc: 'Lock in a risk-free trade' },
+            { value: 'trail_stop',   label: '📐 Adjust Trail Stop',              desc: 'Follow price with your SL' },
+            { value: 'partial_close',label: '✂️  Partial Close',                 desc: 'Take some profit, let the rest run' },
           ].map(o => (
             <button key={o.value}
-              className={`reason-btn${unlockReason === o.value ? ' selected' : ''}${o.value === 'manual_discipline_break' ? ' dangerous' : ''}`}
-              onClick={() => setUnlockReason(o.value)}>
-              {o.label}
+              className={`reason-btn${manageAction === o.value ? ' selected' : ''}`}
+              onClick={() => setManageAction(o.value)}>
+              <span style={{ display:'block', fontWeight:700 }}>{o.label}</span>
+              <span style={{ display:'block', fontSize:12, color:'#64748b', marginTop:2 }}>{o.desc}</span>
             </button>
           ))}
 
-          {unlockReason === 'manual_discipline_break' && (
-            <div className="discipline-warning">
-              <AlertTriangle size={16} />
-              <span>This will be flagged as a <strong>discipline break</strong>. Is fear driving this?</span>
-            </div>
-          )}
-
-          <div style={{ marginTop: 16 }}>
-            <label style={{ display: 'block', marginBottom: 6, color: '#94a3b8', fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>
-              Explain your decision *
-            </label>
-            <textarea className="unlock-textarea" placeholder="Write your reasoning..."
-              value={unlockNote} onChange={e => setUnlockNote(e.target.value)} />
-          </div>
-
-          <div style={{ display: 'flex', gap: 12, marginTop: 20 }}>
-            <button className="btn-cancel"
-              onClick={() => { setStep('idle'); setUnlockReason(''); setUnlockNote('') }}>
-              Cancel — stay locked
+          <div style={{ display:'flex', gap:12, marginTop:20 }}>
+            <button className="btn-cancel" onClick={() => { setStep('idle'); setManageAction('') }}>
+              Cancel
             </button>
             <button
-              className={`btn-confirm${!unlockReason || !unlockNote.trim() ? ' disabled' : ''}`}
-              onClick={proceedUnlock}
-              disabled={!unlockReason || !unlockNote.trim()}>
-              Confirm Unlock
+              className={`btn-confirm${!manageAction ? ' disabled' : ''}`}
+              onClick={startManagement}
+              disabled={!manageAction}>
+              Unlock MT5 for 30s
             </button>
           </div>
         </div>
       )}
 
-      {/* ── COUNTDOWN ── */}
-      {step === 'countdown' && (
-        <div className="unlock-modal" style={{ textAlign: 'center' }}>
-          <div className="countdown-circle">{countdown}</div>
-          <h2>Cooling off period</h2>
-          <p style={{ color: '#94a3b8', marginTop: 8 }}>Use this time to reconsider.</p>
-          {unlockReason === 'manual_discipline_break' && (
-            <p style={{ color: '#f59e0b', marginTop: 16, fontWeight: 600 }}>
-              Your trade is still live. Is this really the right move?
+      {/* ── MANAGE COUNTDOWN — MT5 is live, go adjust it ── */}
+      {step === 'manage-countdown' && (
+        <div className="unlock-modal" style={{ textAlign:'center' }}>
+          <div className="countdown-circle" style={{ borderColor:'#f59e0b', color:'#f59e0b' }}>
+            {manageCountdown}
+          </div>
+          <h2>MT5 is unlocked</h2>
+          <p style={{ color:'#94a3b8', marginTop:8 }}>
+            Make your adjustment now. MT5 re-locks when the timer hits zero.
+          </p>
+          <p style={{ color:'#f59e0b', marginTop:12, fontWeight:600 }}>
+            Only adjust what you planned. Don't close the trade.
+          </p>
+        </div>
+      )}
+
+      {/* ── CLOSE — mandatory reason ── */}
+      {step === 'close' && (
+        <div className="unlock-modal">
+          <h2>Close the Trade</h2>
+          <p style={{ color:'#94a3b8', fontSize:14, marginBottom:20 }}>
+            You must write your reason. No reason, no exit.
+          </p>
+
+          <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>
+            Why are you closing this trade? *
+          </label>
+          <textarea
+            className="unlock-textarea"
+            placeholder="e.g. Setup invalidated — price broke key structure level. Not fear-based."
+            value={closeNote}
+            onChange={e => setCloseNote(e.target.value)}
+            style={{ minHeight: 100 }}
+          />
+
+          {closeNote.trim().length > 0 && closeNote.trim().length < 20 && (
+            <p style={{ color:'#f59e0b', fontSize:12, marginTop:6 }}>
+              Be more specific — at least 20 characters.
             </p>
           )}
+
+          <div style={{ display:'flex', gap:12, marginTop:20 }}>
+            <button className="btn-cancel" onClick={() => { setStep('idle'); setCloseNote('') }}>
+              Cancel — stay in trade
+            </button>
+            <button
+              className={`btn-confirm${closeNote.trim().length < 20 ? ' disabled' : ''}`}
+              onClick={confirmClose}
+              disabled={closeNote.trim().length < 20}>
+              Confirm Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── COUNTDOWN (close) ── */}
+      {step === 'countdown' && (
+        <div className="unlock-modal" style={{ textAlign:'center' }}>
+          <div className="countdown-circle">{countdown}</div>
+          <h2>Cooling off period</h2>
+          <p style={{ color:'#94a3b8', marginTop:8 }}>Last chance to reconsider.</p>
+        </div>
+      )}
+
+      {/* ── AUTO-CLOSED ── */}
+      {step === 'auto-closed' && (
+        <div className="unlock-modal" style={{ textAlign:'center' }}>
+          <CheckCircle2 size={52} color={autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444'} style={{ margin:'0 auto 20px' }} />
+          <h2 style={{ color: autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
+            {autoCloseReason === 'tp_hit' ? '🎯 Take Profit Hit!' : '🛑 Stop Loss Hit'}
+          </h2>
+          <p style={{ color:'#94a3b8', marginTop:8, marginBottom:4 }}>
+            {autoCloseReason === 'tp_hit'
+              ? 'You let the trade run to its target. That\'s discipline.'
+              : 'Your risk was managed. The stop did its job.'}
+          </p>
+          {autoCloseProfit !== null && (
+            <p style={{ fontSize:28, fontWeight:800, color: autoCloseProfit >= 0 ? '#22c55e' : '#ef4444', margin:'16px 0' }}>
+              {autoCloseProfit >= 0 ? '+' : ''}{autoCloseProfit.toFixed(2)}
+            </p>
+          )}
+          <button className="btn-confirm" style={{ marginTop:8 }} onClick={() => setStep('journal')}>
+            Journal this trade
+          </button>
         </div>
       )}
 
@@ -168,35 +250,35 @@ export default function OverlayPage() {
       {step === 'journal' && (
         <div className="unlock-modal">
           <h2>Quick Journal</h2>
-          <p style={{ color: '#94a3b8', marginBottom: 20, fontSize: 14 }}>30 seconds. Future you will thank you.</p>
+          <p style={{ color:'#94a3b8', marginBottom:20, fontSize:14 }}>30 seconds. Future you will thank you.</p>
 
-          <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, color: '#94a3b8', fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>Outcome</label>
-            <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ marginBottom:16 }}>
+            <label style={{ display:'block', marginBottom:8, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>Outcome</label>
+            <div style={{ display:'flex', gap:8 }}>
               {(['win','loss','breakeven','unknown'] as const).map(o => (
                 <button key={o} onClick={() => setOutcome(o)} style={{
-                  flex: 1, padding: '10px 6px', borderRadius: 8, border: 'none',
-                  fontWeight: 700, fontSize: 12, cursor: 'pointer',
-                  background: outcome === o ? (o==='win'?'#22c55e':o==='loss'?'#ef4444':'#f59e0b') : 'var(--bg-input)',
-                  color: outcome === o ? 'white' : '#94a3b8',
+                  flex:1, padding:'10px 6px', borderRadius:8, border:'none',
+                  fontWeight:700, fontSize:12, cursor:'pointer',
+                  background: outcome===o ? (o==='win'?'#22c55e':o==='loss'?'#ef4444':'#f59e0b') : 'var(--bg-input)',
+                  color: outcome===o ? 'white' : '#94a3b8',
                 }}>{o.toUpperCase()}</button>
               ))}
             </div>
           </div>
 
-          <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 6, color: '#94a3b8', fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>P&amp;L (optional)</label>
+          <div style={{ marginBottom:16 }}>
+            <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>P&amp;L (optional)</label>
             <input type="number" className="unlock-input" placeholder="e.g. 45.20"
               value={pnl} onChange={e => setPnl(e.target.value)} />
           </div>
 
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', marginBottom: 6, color: '#94a3b8', fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }}>Reflection</label>
+          <div style={{ marginBottom:20 }}>
+            <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>Reflection</label>
             <textarea className="unlock-textarea" placeholder="What did you learn? Did you follow your plan?"
               value={reflection} onChange={e => setReflection(e.target.value)} />
           </div>
 
-          <button className="btn-confirm" style={{ width: '100%' }} onClick={submitJournal}>
+          <button className="btn-confirm" style={{ width:'100%' }} onClick={submitJournal}>
             Save &amp; Close
           </button>
         </div>

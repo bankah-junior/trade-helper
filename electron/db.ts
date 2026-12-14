@@ -5,8 +5,9 @@ import type { Trade, JournalEntry, AppSettings } from './types'
 
 const DEFAULTS: AppSettings = {
   unlockCountdownSeconds: 60,
+  managementCountdownSeconds: 30,
   mt5ProcessName: process.platform === 'win32' ? 'terminal64.exe' : 'terminal',
-  theme: 'dark',
+  theme: 'system',
   motivationalQuotes: true,
   pythonPath: 'python',
 }

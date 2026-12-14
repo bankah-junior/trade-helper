@@ -103,6 +103,31 @@
 }
 .unlock-btn:hover { border-color: #ef4444; color: #ef4444; }
 
+.overlay-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+.action-btn {
+  display: flex; align-items: center; gap: 7px;
+  padding: 10px 20px; border-radius: 8px; font-size: 13px;
+  font-weight: 600; cursor: pointer; border: 1px solid;
+  transition: all 0.15s;
+}
+.manage-btn {
+  background: transparent;
+  border-color: #334155;
+  color: #94a3b8;
+}
+.manage-btn:hover { border-color: #f59e0b; color: #f59e0b; }
+
+.close-btn {
+  background: transparent;
+  border-color: #334155;
+  color: #64748b;
+}
+.close-btn:hover { border-color: #ef4444; color: #ef4444; }
+
 /* ── Unlock modal ── */
 .unlock-modal {
   background: #1e293b;

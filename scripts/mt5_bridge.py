@@ -79,8 +79,6 @@ elif cmd == "tick":
 
 # ── poll — used for auto-detection of new positions ───────────────────────────
 elif cmd == "poll":
-    # Returns all current open position tickets + their symbols
-    # Electron compares this against what it already knows about
     positions = mt5.positions_get() or []
     mt5.shutdown()
     out([{"ticket": p.ticket, "symbol": p.symbol,
@@ -89,6 +87,66 @@ elif cmd == "poll":
           "takeProfit": p.tp, "lotSize": p.volume,
           "profit": p.profit, "assetClass": classify_symbol(p.symbol)}
          for p in positions])
+
+# ── check_closed <ticket> <entry> <sl> <tp> <direction> <symbol> ─────────────
+elif cmd == "check_closed":
+    if len(sys.argv) < 7:
+        mt5.shutdown()
+        out({"error": "check_closed requires ticket, entry, sl, tp, direction, symbol"})
+        sys.exit(1)
+
+    ticket    = int(sys.argv[2])
+    entry     = float(sys.argv[3])
+    sl        = float(sys.argv[4])
+    tp        = float(sys.argv[5])
+    direction = sys.argv[6]
+    symbol    = sys.argv[7] if len(sys.argv) > 7 else ""
+
+    # Check if still open (by ticket if valid, else by symbol+entry)
+    if ticket > 0:
+        pos = mt5.positions_get(ticket=ticket)
+    else:
+        all_pos = mt5.positions_get(symbol=symbol) or []
+        pos = [p for p in all_pos if abs(p.price_open - entry) < 0.001]
+
+    if pos and len(pos) > 0:
+        mt5.shutdown()
+        out({"closed": False, "reason": None, "profit": None})
+        sys.exit(0)
+
+    # Position closed — scan history deals
+    from datetime import datetime, timezone
+    history = mt5.history_deals_get(
+        datetime(2000, 1, 1, tzinfo=timezone.utc),
+        datetime.now(timezone.utc),
+        position=ticket if ticket > 0 else 0
+    ) or []
+
+    # If ticket=0, filter by symbol
+    if ticket == 0 and symbol:
+        history = [d for d in history if d.symbol == symbol]
+
+    close_price = None
+    profit = None
+    for deal in reversed(history):
+        if deal.entry == 1:  # closing deal
+            close_price = deal.price
+            profit = deal.profit
+            break
+
+    reason = "unknown"
+    if close_price is not None:
+        if tp > 0 and sl > 0:
+            tp_dist = abs(close_price - tp)
+            sl_dist = abs(close_price - sl)
+            reason = "tp_hit" if tp_dist < sl_dist else "sl_hit"
+        elif tp > 0 and abs(close_price - tp) < abs(entry - tp) * 0.1:
+            reason = "tp_hit"
+        elif sl > 0 and abs(close_price - sl) < abs(entry - sl) * 0.1:
+            reason = "sl_hit"
+
+    mt5.shutdown()
+    out({"closed": True, "reason": reason, "profit": profit})
 
 else:
     mt5.shutdown()

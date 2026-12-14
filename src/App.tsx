@@ -1,13 +1,30 @@
-import React from 'react'
+import React, { useState, useEffect } from 'react'
 import { Routes, Route, NavLink } from 'react-router-dom'
 import { TrendingUp, BookOpen, Settings, BarChart2, Power } from 'lucide-react'
 import TradePage from './pages/TradePage'
 import JournalPage from './pages/JournalPage'
 import StatsPage from './pages/StatsPage'
 import SettingsPage from './pages/SettingsPage'
+import { useTheme } from './hooks/useTheme'
 import './styles/App.css'
 
 export default function App() {
+  const [theme, setTheme] = useState<'system'|'dark'|'light'>('system')
+
+  useTheme(theme)
+
+  // Load saved theme on mount
+  useEffect(() => {
+    window.api.getSettings().then(s => setTheme(s.theme))
+  }, [])
+
+  // Listen for settings changes from SettingsPage
+  useEffect(() => {
+    const handler = (e: CustomEvent) => setTheme(e.detail)
+    window.addEventListener('theme-change', handler as EventListener)
+    return () => window.removeEventListener('theme-change', handler as EventListener)
+  }, [])
+
   function handleQuit() {
     if (window.confirm('Quit Trade Helper? The app will stop monitoring MT5.')) {
       window.api.quit()

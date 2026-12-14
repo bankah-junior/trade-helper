@@ -1,7 +1,8 @@
-export type Direction = 'BUY' | 'SELL'
-export type AssetClass = 'commodity' | 'forex' | 'crypto' | 'index' | 'stock'
-export type TradeStatus = 'active' | 'completed' | 'cancelled'
-export type UnlockReason = 'tp_hit' | 'sl_hit' | 'manual_discipline_break' | 'manual_planned' | 'auto_timer'
+export type Direction      = 'BUY' | 'SELL'
+export type AssetClass     = 'commodity' | 'forex' | 'crypto' | 'index' | 'stock'
+export type TradeStatus    = 'active' | 'completed' | 'cancelled'
+export type UnlockReason   = 'tp_hit' | 'sl_hit' | 'manual_close' | 'auto_timer' | 'management'
+export type ManagementAction = 'breakeven' | 'trail_stop' | 'partial_close'
 
 export interface Trade {
   id: string
@@ -34,8 +35,9 @@ export interface JournalEntry {
 
 export interface AppSettings {
   unlockCountdownSeconds: number
+  managementCountdownSeconds: number   // shorter — just enough to do the adjustment
   mt5ProcessName: string
-  theme: 'dark' | 'light'
+  theme: 'system' | 'dark' | 'light'
   motivationalQuotes: boolean
   pythonPath: string
 }
@@ -59,6 +61,13 @@ export interface Mt5Tick {
   profit: number | null
 }
 
+// Result from the 'check_closed' bridge command
+export interface Mt5CloseResult {
+  closed: boolean
+  reason: 'tp_hit' | 'sl_hit' | 'unknown' | null
+  profit: number | null
+}
+
 export const IPC = {
   LOCK_START:   'lock:start',
   LOCK_RELEASE: 'lock:release',
@@ -71,20 +80,25 @@ export const IPC = {
 
   JOURNAL_SAVE:    'journal:save',
   JOURNAL_GET_ALL: 'journal:get-all',
-  JOURNAL_DELETE:  'journal:delete',   // array of trade IDs to delete
+  JOURNAL_DELETE:  'journal:delete',
 
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
 
   MT5_FETCH_POSITIONS: 'mt5:fetch-positions',
-  MT5_FETCH_TICK:      'mt5:fetch-tick',       // live price poll from overlay
-  MT5_POLL_START:      'mt5:poll-start',       // start background auto-detect
-  MT5_POLL_STOP:       'mt5:poll-stop',        // stop background auto-detect
+  MT5_FETCH_TICK:      'mt5:fetch-tick',
+  MT5_CHECK_CLOSED:    'mt5:check-closed',   // check if locked position closed in MT5
+  MT5_POLL_START:      'mt5:poll-start',
+  MT5_POLL_STOP:       'mt5:poll-stop',
+
+  MANAGEMENT_START: 'management:start',  // briefly resume MT5 for position management
+  MANAGEMENT_DONE:  'management:done',   // re-suspend after management window
 
   PROCESS_SUSPEND: 'process:suspend',
   PROCESS_RESUME:  'process:resume',
   PROCESS_STATUS:  'process:status',
 
   // main → renderer push events
-  NEW_POSITION_DETECTED: 'mt5:new-position',  // pushed when poller finds a new trade
+  NEW_POSITION_DETECTED: 'mt5:new-position',
+  POSITION_AUTO_CLOSED:  'mt5:auto-closed',  // SL/TP hit detected by poller
 } as const
