@@ -1,6 +1,10 @@
 # Trade Helper
 
+**Trade with discipline.**
+
 A trading discipline app that locks you out of MT5 while your trade runs, so you stop interfering with your own setups.
+
+Created by [Anthony Bekoe Bankah](https://x.com/iambankah) · [@iambankah](https://x.com/iambankah)
 
 ## How it works
 

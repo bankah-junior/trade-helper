@@ -1,7 +1,8 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, screen } from 'electron'
+import { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell } from 'electron'
 import path from 'path'
 import { setupIpcHandlers } from './ipc'
 import { getMt5DisplayBounds } from './processManager'
+import type { Mt5Position } from './types'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
@@ -9,6 +10,7 @@ let mainWindow:    BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
 let widgetWindow:  BrowserWindow | null = null   // floating lock widget
 let timerWindow:   BrowserWindow | null = null   // management countdown
+let detectionWindow: BrowserWindow | null = null
 let tray:          Tray | null = null
 let isQuitting     = false
 
@@ -21,6 +23,7 @@ export function getMainWindow()    { return mainWindow }
 export function getOverlayWindow() { return overlayWindow }
 export function getWidgetWindow()  { return widgetWindow }
 export function getTimerWindow()   { return timerWindow }
+export function getDetectionWindow() { return detectionWindow }
 
 export function broadcastToOverlays(channel: string, ...args: unknown[]) {
   if (overlayWindow && !overlayWindow.isDestroyed())
@@ -41,7 +44,7 @@ function createTray() {
   catch { icon = nativeImage.createEmpty() }
 
   tray = new Tray(icon)
-  tray.setToolTip('Trade Helper — monitoring MT5')
+  tray.setToolTip('Trade Helper — trade with discipline')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Trade Helper', click: showMainWindow },
     { type: 'separator' },
@@ -64,6 +67,10 @@ function createMainWindow() {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#0f172a',
     show: false,
+  })
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === 'https://x.com/iambankah') void shell.openExternal(url)
+    return { action: 'deny' }
   })
 
   if (isDev) {
@@ -204,6 +211,46 @@ export function resizeWidgetWindow(height: number) {
   const nextHeight = Math.max(1, Math.min(420, Math.round(height)))
   if (currentHeight !== nextHeight) widgetWindow.setContentSize(width, nextHeight)
   return true
+}
+
+export function createDetectionWindow(position: Mt5Position) {
+  if (detectionWindow && !detectionWindow.isDestroyed()) {
+    detectionWindow.close()
+  }
+
+  const { x, y, width, height } = screen.getPrimaryDisplay().workArea
+  const W = 340, H = 250
+  detectionWindow = new BrowserWindow({
+    width: W,
+    height: H,
+    x: x + width - W - 20,
+    y: y + height - H - 20,
+    alwaysOnTop: true,
+    frame: false,
+    resizable: false,
+    movable: true,
+    skipTaskbar: true,
+    focusable: true,
+    transparent: false,
+    backgroundColor: '#0f172a',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  const window = detectionWindow
+  window.setAlwaysOnTop(true, 'floating')
+  const encodedPosition = encodeURIComponent(JSON.stringify(position))
+  window.loadURL(buildUrl(`#/detection?w=detection&position=${encodedPosition}`))
+  window.on('closed', () => {
+    if (detectionWindow === window) detectionWindow = null
+  })
+}
+
+export function closeDetectionWindow() {
+  if (detectionWindow && !detectionWindow.isDestroyed()) detectionWindow.close()
 }
 
 // ── Timer window ──────────────────────────────────────────────────────────────

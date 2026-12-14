@@ -133,4 +133,5 @@ export const IPC = {
   WIDGET_SHOW: 'widget:show',
   WIDGET_HIDE: 'widget:hide',
   WIDGET_RESIZE: 'widget:resize',
+  DETECTION_CLOSE: 'detection:close',
 } as const

@@ -1,4 +1,4 @@
-import { ipcMain, BrowserWindow, app, Notification, shell } from 'electron'
+import { ipcMain, BrowserWindow, app, shell } from 'electron'
 import path from 'path'
 import { execFile } from 'child_process'
 import { IPC } from './types'
@@ -19,6 +19,7 @@ import {
   createWidgetWindow, destroyWidgetWindow,
   showWidgetWindow, hideWidgetWindow,
   createTimerWindow, destroyTimerWindow,
+  createDetectionWindow, closeDetectionWindow,
   broadcastToOverlays,
   resizeWidgetWindow,
 } from './main'
@@ -43,7 +44,7 @@ function runBridge(args: string[]): Promise<unknown> {
 // ── Background poller ─────────────────────────────────────────────────────────
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let knownTickets = new Set<number>()
+let knownTickets = new Map<number, boolean>()
 let initialScanDone = false
 let priceStreamSymbol: string | null = null
 
@@ -174,39 +175,30 @@ function startPoller() {
     const result = await runBridge(['poll']) as Mt5Position[] | { error: string }
     if ('error' in result) return
 
-    const currentTickets = new Set(result.map(p => p.ticket))
-
     if (!initialScanDone) {
-      for (const p of result) knownTickets.add(p.ticket)
+      for (const pos of result) knownTickets.set(pos.ticket, pos.stopLoss > 0)
       initialScanDone = true
-      for (const t of knownTickets) { if (!currentTickets.has(t)) knownTickets.delete(t) }
       return
     }
 
     for (const pos of result) {
-      if (!knownTickets.has(pos.ticket)) {
-        knownTickets.add(pos.ticket)
+      const hadStopLoss = knownTickets.get(pos.ticket)
+      const hasStopLoss = pos.stopLoss > 0
+      if (hadStopLoss === undefined || (!hadStopLoss && hasStopLoss)) {
         notifyNewPosition(pos)
       }
+      knownTickets.set(pos.ticket, hasStopLoss)
     }
 
-    for (const t of knownTickets) { if (!currentTickets.has(t)) knownTickets.delete(t) }
+    const currentTickets = new Set(result.map(p => p.ticket))
+    for (const ticket of knownTickets.keys()) {
+      if (!currentTickets.has(ticket)) knownTickets.delete(ticket)
+    }
   }, 5000)
 }
 
 function notifyNewPosition(pos: Mt5Position) {
-  const main = getMainWindow()
-  if (main) {
-    main.show(); main.focus()
-    main.webContents.send(IPC.NEW_POSITION_DETECTED, pos)
-  } else if (Notification.isSupported()) {
-    const n = new Notification({
-      title: `New position: ${pos.symbol} ${pos.direction}`,
-      body: `@ ${pos.entryPrice} — click to lock it`,
-    })
-    n.on('click', () => { getMainWindow()?.show(); getMainWindow()?.focus() })
-    n.show()
-  }
+  createDetectionWindow(pos)
 }
 
 function stopPoller() {
@@ -345,6 +337,10 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.WIDGET_RESIZE, (_e, height: number) => ({
     success: resizeWidgetWindow(height),
   }))
+  ipcMain.handle(IPC.DETECTION_CLOSE, () => {
+    closeDetectionWindow()
+    return { success: true }
+  })
 
   // Quit
   ipcMain.handle('app:quit', () => app.quit())

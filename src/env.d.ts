@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 import type { Trade, JournalEntry, AppSettings, Mt5Position, Mt5Tick, PriceAlertEvent } from '../electron/types'
 
 declare global {
@@ -35,6 +37,7 @@ declare global {
       widgetShow(): Promise<{ success: boolean }>
       widgetHide(): Promise<{ success: boolean }>
       widgetResize(height: number): Promise<{ success: boolean }>
+      detectionClose(): Promise<{ success: boolean }>
       quit(): Promise<void>
 
       onLockReleased(cb: () => void): () => void

@@ -1,0 +1,173 @@
+[data-window="detection"] {
+  background: transparent;
+  overflow: hidden;
+}
+
+[data-window="detection"] .detection-widget {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
+  -webkit-app-region: drag;
+}
+
+[data-window="detection"] button {
+  -webkit-app-region: no-drag;
+}
+
+[data-window="detection"] .detection-header,
+[data-window="detection"] .detection-heading,
+[data-window="detection"] .detection-position,
+[data-window="detection"] .detection-actions {
+  display: flex;
+  align-items: center;
+}
+
+[data-window="detection"] .detection-header {
+  justify-content: space-between;
+}
+
+[data-window="detection"] .detection-heading {
+  gap: 8px;
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+[data-window="detection"] .detection-indicator {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 8px var(--warning);
+  animation: detection-pulse 1.5s ease-in-out infinite;
+}
+
+[data-window="detection"] .detection-dismiss-icon {
+  display: flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+[data-window="detection"] .detection-position {
+  gap: 9px;
+}
+
+[data-window="detection"] .detection-symbol {
+  font-size: 25px;
+  font-weight: 900;
+}
+
+[data-window="detection"] .detection-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+[data-window="detection"] .detection-direction--buy {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+[data-window="detection"] .detection-direction--sell {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+[data-window="detection"] .detection-prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+[data-window="detection"] .detection-prices > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+[data-window="detection"] .detection-prices span {
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+[data-window="detection"] .detection-prices strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+[data-window="detection"] .detection-prices .detection-sl { color: var(--danger); }
+[data-window="detection"] .detection-prices .detection-tp { color: var(--success); }
+
+[data-window="detection"] .detection-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+[data-window="detection"] .detection-error svg { flex-shrink: 0; }
+
+[data-window="detection"] .detection-actions {
+  gap: 8px;
+  margin-top: auto;
+}
+
+[data-window="detection"] .detection-actions button {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+[data-window="detection"] .detection-dismiss {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+[data-window="detection"] .detection-lock {
+  border-color: var(--accent) !important;
+  background: var(--accent);
+  color: white;
+}
+
+[data-window="detection"] .detection-lock:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@keyframes detection-pulse {
+  50% { opacity: 0.45; }
+}

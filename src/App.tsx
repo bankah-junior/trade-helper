@@ -35,8 +35,11 @@ export default function App() {
     <div className="app-shell">
       <nav className="sidebar">
         <div className="sidebar-logo">
-          <TrendingUp size={22} color="#3b82f6" />
-          <span>Trade Helper</span>
+          <img src={`${import.meta.env.BASE_URL}brand-mark.svg`} alt="" className="sidebar-brand-mark" />
+          <div className="sidebar-brand-copy">
+            <span>Trade Helper</span>
+            <small>TRADE WITH DISCIPLINE</small>
+          </div>
         </div>
 
         <NavLink to="/" end className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
@@ -71,6 +74,12 @@ export default function App() {
             flexShrink: 0,
           }} />
           Monitoring MT5
+        </div>
+
+        <div className="sidebar-credit">
+          <span>Created by</span>
+          <strong>Anthony Bekoe Bankah</strong>
+          <a href="https://x.com/iambankah" target="_blank" rel="noreferrer">@iambankah</a>
         </div>
 
         <button

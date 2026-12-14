@@ -1,6 +1,6 @@
 appId: com.tradehelper.app
 productName: Trade Helper
-copyright: Copyright © bankah-junior
+copyright: Copyright © Anthony Bekoe Bankah
 artifactName: Trade-Helper-${version}-${os}-${arch}.${ext}
 
 directories:
@@ -18,6 +18,8 @@ asar: true
 extraResources:
   - from: scripts/mt5_bridge.py
     to: scripts/mt5_bridge.py
+  - from: build/icon.png
+    to: assets/icon.png
 
 extraMetadata:
   main: dist-electron/main.cjs

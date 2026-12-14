@@ -1,63 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Lock, Download, AlertCircle, RefreshCw, AlertTriangle, X, Zap, Plus } from 'lucide-react'
+import { Lock, Download, AlertCircle, RefreshCw, AlertTriangle, X, Plus } from 'lucide-react'
 import type { Trade, AssetClass, Mt5Position, PriceAlertMode } from '../../electron/types'
 import { generateId, riskReward } from '../utils'
 import { getPriceAlertTargets } from '../../electron/priceAlert'
-
-// ── New-position toast ────────────────────────────────────────────────────────
-
-function NewPositionToast({ pos, onLock, onDismiss }: {
-  pos: Mt5Position
-  onLock: (pos: Mt5Position) => void
-  onDismiss: () => void
-}) {
-  return (
-    <div style={{
-      position: 'fixed', top: 20, right: 20, zIndex: 1000,
-      background: '#1e293b', border: '1px solid #3b82f6',
-      borderRadius: 12, padding: '16px 20px', minWidth: 300,
-      boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-      display: 'flex', flexDirection: 'column', gap: 12,
-      animation: 'slideIn 0.2s ease',
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Zap size={16} color="#f59e0b" />
-          <span style={{ fontSize: 12, fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            New Position Detected
-          </span>
-        </div>
-        <button onClick={onDismiss} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 2 }}>
-          <X size={14} />
-        </button>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ fontSize: 22, fontWeight: 800 }}>{pos.symbol}</span>
-        <span style={{
-          padding: '2px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
-          background: pos.direction === 'BUY' ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)',
-          color: pos.direction === 'BUY' ? '#22c55e' : '#ef4444',
-        }}>{pos.direction}</span>
-        <span style={{ fontSize: 13, color: '#64748b' }}>@ {pos.entryPrice}</span>
-      </div>
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button onClick={onDismiss} style={{
-          flex: 1, padding: '9px', borderRadius: 8, border: '1px solid #334155',
-          background: 'transparent', color: '#94a3b8', fontSize: 13, fontWeight: 600, cursor: 'pointer',
-        }}>
-          Dismiss
-        </button>
-        <button onClick={() => onLock(pos)} style={{
-          flex: 1, padding: '9px', borderRadius: 8, border: 'none',
-          background: '#3b82f6', color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-        }}>
-          <Lock size={13} style={{ marginRight: 6, verticalAlign: 'middle' }} />
-          Lock it
-        </button>
-      </div>
-    </div>
-  )
-}
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
@@ -83,21 +28,16 @@ export default function TradePage() {
   const [locking, setLocking] = useState(false)
   const [error, setError] = useState('')
 
-  // Auto-detect toast
-  const [detectedPos, setDetectedPos] = useState<Mt5Position | null>(null)
-
   useEffect(() => {
     loadActiveTrade()
     // Start the auto-detection poller
     window.api.mt5PollStart()
-    // Listen for new positions
-    const off = window.api.onNewPosition(pos => setDetectedPos(pos))
     const offLock = window.api.onLockReleased(() => {
       loadActiveTrade()
       window.api.mt5PollStart()
     })
     // Don't stop the poller on unmount — it runs in the background
-    return () => { off(); offLock() }
+    return () => { offLock() }
   }, [])
 
   async function loadActiveTrade() {
@@ -143,8 +83,8 @@ export default function TradePage() {
       })[0] ?? null)
     : []
 
-  async function handleLock(overridePos?: Mt5Position) {
-    const src = overridePos ?? position
+  async function handleLock() {
+    const src = position
     if (!src) { setError('Fetch a position from MT5 first.'); return }
 
     // Hard block: no SL
@@ -155,7 +95,7 @@ export default function TradePage() {
     }
 
     const alertValues = priceAlertValues.map(Number)
-    if (src === position && priceAlertMode !== 'none' &&
+    if (priceAlertMode !== 'none' &&
         (alertValues.length === 0 ||
          alertValues.some(value => !Number.isFinite(value) || value <= 0) ||
          new Set(alertValues).size !== alertValues.length ||
@@ -177,9 +117,9 @@ export default function TradePage() {
       takeProfit: src.takeProfit,
       lotSize: src.lotSize,
       notes,
-      priceAlertMode: src === position ? priceAlertMode : 'none',
-      priceAlertValues: src === position && priceAlertMode !== 'none' ? alertValues : [],
-      priceAlertValue: src === position && priceAlertMode !== 'none' ? alertValues[0] : null,
+      priceAlertMode,
+      priceAlertValues: priceAlertMode !== 'none' ? alertValues : [],
+      priceAlertValue: priceAlertMode !== 'none' ? alertValues[0] : null,
       pointSize: src.pointSize,
       priceAlertTriggered: false,
       priceAlertTriggeredPrice: null,
@@ -204,15 +144,6 @@ export default function TradePage() {
 
   return (
     <div>
-      {/* Auto-detect toast */}
-      {detectedPos && (
-        <NewPositionToast
-          pos={detectedPos}
-          onLock={pos => { setDetectedPos(null); handleLock(pos) }}
-          onDismiss={() => setDetectedPos(null)}
-        />
-      )}
-
       <h1 className="page-title">Trade</h1>
 
       {activeTrade ? (
@@ -445,7 +376,6 @@ export default function TradePage() {
       )}
 
       <style>{`
-        @keyframes slideIn { from { opacity:0; transform:translateY(-10px) } to { opacity:1; transform:translateY(0) } }
         @keyframes spin    { to   { transform: rotate(360deg) } }
       `}</style>
     </div>

@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
   widgetShow: () => ipcRenderer.invoke(IPC.WIDGET_SHOW),
   widgetHide: () => ipcRenderer.invoke(IPC.WIDGET_HIDE),
   widgetResize: (height: number) => ipcRenderer.invoke(IPC.WIDGET_RESIZE, height),
+  detectionClose: () => ipcRenderer.invoke(IPC.DETECTION_CLOSE),
 
   quit: () => ipcRenderer.invoke('app:quit'),
 
