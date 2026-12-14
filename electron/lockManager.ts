@@ -3,9 +3,8 @@ import { suspendMt5, resumeMt5 } from './processManager'
 import {
   createOverlayWindow, destroyOverlayWindow,
   getMainWindow, broadcastToOverlays,
-  startMt5DisplayWatch, stopMt5DisplayWatch,
 } from './main'
-import { updateTrade, getSettings } from './db'
+import { updateTrade } from './db'
 import type { UnlockReason } from './types'
 
 interface LockState {
@@ -43,12 +42,10 @@ export async function activateLock(
   state.lockedAt = Date.now()
   state.scheduledUnlockAt = scheduledUnlockAt
 
-  // Cover every connected display
-  createOverlayWindow()
+  // Cover only the display MT5 is on
+  await createOverlayWindow()
 
-  // Watch for MT5 escaping to another screen
-  const { mt5ProcessName } = getSettings()
-  startMt5DisplayWatch(mt5ProcessName)
+  // Watch if MT5 moves to another screen (startMt5DisplayWatch is called inside createOverlayWindow)
 
   const main = getMainWindow()
   if (main) main.hide()
@@ -86,7 +83,6 @@ export async function releaseLock(
     brokeDisc,
   })
 
-  stopMt5DisplayWatch()
   await resumeMt5()
   destroyOverlayWindow()
 

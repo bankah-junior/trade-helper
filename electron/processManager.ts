@@ -40,6 +40,42 @@ export async function isMt5Running(): Promise<boolean> {
   return (await getMt5Pid()) !== null
 }
 
+// ── Get the display MT5's window is on ───────────────────────────────────────
+
+export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> {
+  if (process.platform !== 'win32') return null
+  const { mt5ProcessName } = getSettings()
+  const procName = mt5ProcessName.replace(/\.exe$/i, '').replace(/^.*[\\/]/, '')
+
+  try {
+    const ps = `
+      Add-Type @"
+      using System; using System.Runtime.InteropServices;
+      public class WinInfo {
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+      }
+"@
+      $proc = Get-Process -Name "${procName}" -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($proc -and $proc.MainWindowHandle -ne 0) {
+        $r = New-Object WinInfo+RECT
+        [WinInfo]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
+        "$($r.L),$($r.T),$($r.R),$($r.B)"
+      }
+    `
+    const { stdout } = await execAsync(
+      `powershell -NoProfile -WindowStyle Hidden -Command "${ps.replace(/\n\s*/g, ' ')}"`,
+      { timeout: 3000 }
+    )
+    const parts = stdout.trim().split(',').map(Number)
+    if (parts.length !== 4 || parts.some(isNaN)) return null
+    const [l, t, r, b] = parts
+    return { x: Math.round((l + r) / 2), y: Math.round((t + b) / 2), width: r - l, height: b - t }
+  } catch {
+    return null
+  }
+}
+
 // ── Suspend ───────────────────────────────────────────────────────────────────
 
 export async function suspendMt5(): Promise<{ success: boolean; message: string }> {
