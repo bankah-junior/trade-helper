@@ -1,20 +1,55 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Tray, Menu, nativeImage } from 'electron'
 import path from 'path'
 import { setupIpcHandlers } from './ipc'
 
-// esbuild bundles everything into dist-electron/main.cjs so __dirname = dist-electron/
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
 let mainWindow: BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
+let tray: Tray | null = null
 
-export function getOverlayWindow() {
-  return overlayWindow
+export function getOverlayWindow() { return overlayWindow }
+export function getMainWindow()    { return mainWindow }
+
+// ── Tray ──────────────────────────────────────────────────────────────────────
+
+function createTray() {
+  // Use a blank 16x16 image if no icon asset exists yet
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'icon.png')
+    : path.join(__dirname, '../build/icon.png')
+
+  let icon: Electron.NativeImage
+  try {
+    icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+  } catch {
+    icon = nativeImage.createEmpty()
+  }
+
+  tray = new Tray(icon)
+  tray.setToolTip('Trade Helper — monitoring MT5')
+
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open Trade Helper', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Quit', click: () => { app.quit() } },
+  ])
+  tray.setContextMenu(menu)
+
+  // Single click on tray icon shows the window
+  tray.on('click', showMainWindow)
 }
 
-export function getMainWindow() {
-  return mainWindow
+function showMainWindow() {
+  if (!mainWindow) {
+    createMainWindow()
+    return
+  }
+  mainWindow.show()
+  mainWindow.focus()
 }
+
+// ── Main window ───────────────────────────────────────────────────────────────
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
@@ -23,7 +58,6 @@ function createMainWindow() {
     minWidth: 800,
     minHeight: 600,
     webPreferences: {
-      // preload.cjs lives next to main.cjs in dist-electron/
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -37,24 +71,26 @@ function createMainWindow() {
     mainWindow.loadURL('http://localhost:5173')
     mainWindow.webContents.openDevTools()
   } else {
-    // dist/ is a sibling of dist-electron/
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow!.show()
+  mainWindow.once('ready-to-show', () => { mainWindow!.show() })
+
+  // Hide to tray instead of quitting on close
+  mainWindow.on('close', (e) => {
+    if (!app.isQuitting) {
+      e.preventDefault()
+      mainWindow!.hide()
+    }
   })
 
-  mainWindow.on('closed', () => {
-    mainWindow = null
-  })
+  mainWindow.on('closed', () => { mainWindow = null })
 }
 
+// ── Overlay window ────────────────────────────────────────────────────────────
+
 export function createOverlayWindow() {
-  if (overlayWindow) {
-    overlayWindow.focus()
-    return
-  }
+  if (overlayWindow) { overlayWindow.focus(); return }
 
   overlayWindow = new BrowserWindow({
     fullscreen: true,
@@ -68,7 +104,7 @@ export function createOverlayWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
-    backgroundColor: '#0f172a',
+    backgroundColor: '#080d1a',
   })
 
   const overlayUrl = isDev
@@ -76,14 +112,8 @@ export function createOverlayWindow() {
     : `file://${path.join(__dirname, '../dist/index.html')}#/overlay`
 
   overlayWindow.loadURL(overlayUrl)
-
-  overlayWindow.on('close', (e) => {
-    e.preventDefault()
-  })
-
-  overlayWindow.on('closed', () => {
-    overlayWindow = null
-  })
+  overlayWindow.on('close', (e) => { e.preventDefault() })
+  overlayWindow.on('closed', () => { overlayWindow = null })
 }
 
 export function destroyOverlayWindow() {
@@ -94,9 +124,18 @@ export function destroyOverlayWindow() {
   }
 }
 
+// ── App lifecycle ─────────────────────────────────────────────────────────────
+
+// Prevent the app from quitting when last window closes — it lives in the tray
+app.on('before-quit', () => { (app as typeof app & { isQuitting: boolean }).isQuitting = true })
+
 app.whenReady().then(() => {
+  // Keep running in background — don't quit when dock/taskbar icon is clicked away
+  app.setActivationPolicy?.('accessory') // macOS: no dock icon while hidden
+
   setupIpcHandlers()
   createMainWindow()
+  createTray()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
@@ -104,5 +143,5 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  // Do NOT quit — the tray keeps the app alive
 })

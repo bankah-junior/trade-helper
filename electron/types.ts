@@ -71,6 +71,7 @@ export const IPC = {
 
   JOURNAL_SAVE:    'journal:save',
   JOURNAL_GET_ALL: 'journal:get-all',
+  JOURNAL_DELETE:  'journal:delete',   // array of trade IDs to delete
 
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',

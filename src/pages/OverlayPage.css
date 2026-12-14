@@ -5,124 +5,88 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 32px 24px;
+  padding: 40px 24px;
   color: #f1f5f9;
 }
 
-/* ── Header ── */
-.overlay-header {
+/* ── Idle screen ── */
+.overlay-idle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
   text-align: center;
-  margin-bottom: 28px;
+  max-width: 520px;
+  width: 100%;
 }
-.overlay-lock-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(59,130,246,0.12);
+
+.overlay-lock-badge {
+  width: 72px; height: 72px;
   border-radius: 50%;
-  width: 56px; height: 56px;
-  margin-bottom: 14px;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  display: flex; align-items: center; justify-content: center;
 }
-.overlay-header h1 {
-  font-size: 28px;
+
+.overlay-title {
+  font-size: 32px;
   font-weight: 900;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   color: #3b82f6;
-  margin-bottom: 8px;
-}
-.overlay-quote {
-  color: #475569;
-  font-style: italic;
-  font-size: 14px;
-  max-width: 480px;
+  margin: 0;
 }
 
-/* ── Body ── */
-.overlay-body {
+.overlay-symbol {
   display: flex;
-  gap: 28px;
-  align-items: flex-start;
-  width: 100%;
-  max-width: 700px;
-  margin-bottom: 28px;
-}
-
-/* ── Price Ladder ── */
-.price-ladder {
-  flex-shrink: 0;
-  width: 180px;
-}
-.ladder-track {
-  position: relative;
-  height: 260px;
-  background: #0f172a;
-  border: 1px solid #1e293b;
-  border-radius: 12px;
-  overflow: visible;
-}
-.ladder-zone {
-  position: absolute;
-  left: 0; right: 0;
-  border-radius: 2px;
-}
-.profit-zone { background: rgba(34,197,94,0.08); }
-.loss-zone   { background: rgba(239,68,68,0.08); }
-
-.ladder-line {
-  position: absolute;
-  left: 0; right: 0;
-  transform: translateY(50%);
-}
-.ladder-line-rule {
-  height: 2px;
-  width: 100%;
-}
-.ladder-line-label {
-  position: absolute;
-  top: -18px;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.ladder-line-label.left  { left: -4px; text-align: left; }
-.ladder-line-label.right { right: -4px; text-align: right; }
-.ladder-label-name  { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
-.ladder-label-price { font-size: 13px; }
-
-/* ── Meta ── */
-.overlay-meta {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.meta-row {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  background: #0f172a;
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-size: 13px;
+  gap: 12px;
 }
-.meta-row span { color: #64748b; }
-.meta-row strong { color: #f1f5f9; font-size: 15px; }
+.symbol-name {
+  font-size: 42px;
+  font-weight: 900;
+  color: #f1f5f9;
+  letter-spacing: 0.02em;
+}
+.direction-badge {
+  font-size: 14px;
+  font-weight: 800;
+  padding: 5px 16px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.direction-badge.buy  { background: rgba(34, 197, 94, 0.15);  color: #22c55e; }
+.direction-badge.sell { background: rgba(239, 68, 68, 0.15);  color: #ef4444; }
+
+.overlay-quote {
+  font-style: italic;
+  color: #475569;
+  font-size: 15px;
+  line-height: 1.6;
+  max-width: 440px;
+  margin: 0;
+}
+
+.overlay-timer {
+  font-size: 20px;
+  font-weight: 700;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
 
 .overlay-plan {
-  flex: 1;
-  background: rgba(59,130,246,0.07);
-  border-left: 3px solid #3b82f6;
+  background: rgba(59, 130, 246, 0.07);
+  border-left: 3px solid rgba(59, 130, 246, 0.4);
   border-radius: 0 8px 8px 0;
-  padding: 10px 12px;
-  font-size: 13px;
+  padding: 12px 16px;
+  font-size: 14px;
   color: #94a3b8;
   line-height: 1.6;
-  margin-top: 10px;
+  text-align: left;
+  width: 100%;
 }
-.overlay-plan span { color: #f1f5f9; font-weight: 600; }
+.overlay-plan strong { color: #f1f5f9; }
 
-/* ── Unlock button ── */
 .unlock-btn {
   display: flex;
   align-items: center;
@@ -130,11 +94,12 @@
   background: transparent;
   border: 1px solid #1e293b;
   color: #334155;
-  padding: 9px 18px;
+  padding: 9px 20px;
   border-radius: 8px;
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s;
+  margin-top: 8px;
 }
 .unlock-btn:hover { border-color: #ef4444; color: #ef4444; }
 
@@ -145,7 +110,7 @@
   border-radius: 16px;
   padding: 32px;
   width: 100%;
-  max-width: 520px;
+  max-width: 500px;
   text-align: left;
 }
 .unlock-modal h2 { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
@@ -153,8 +118,8 @@
 .reason-btn {
   display: block; width: 100%; text-align: left;
   background: #0f172a; border: 1px solid #334155; border-radius: 8px;
-  padding: 11px 14px; color: #94a3b8; font-size: 14px; margin-bottom: 7px; cursor: pointer;
-  transition: all 0.15s;
+  padding: 11px 14px; color: #94a3b8; font-size: 14px;
+  margin-bottom: 7px; cursor: pointer; transition: all 0.15s;
 }
 .reason-btn:hover, .reason-btn.selected {
   border-color: #3b82f6; color: #f1f5f9; background: rgba(59,130,246,0.1);
@@ -198,46 +163,3 @@
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 24px; font-size: 52px; font-weight: 900; color: #3b82f6;
 }
-
-/* ── Current price line ── */
-.current-price-line { z-index: 10; }
-.current-price-rule {
-  height: 2px;
-  width: 100%;
-  background: #f1f5f9;
-  box-shadow: 0 0 6px rgba(255,255,255,0.4);
-}
-.current-price-label {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  top: -20px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  background: #f1f5f9;
-  color: #0f172a;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.cur-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: #0f172a;
-  flex-shrink: 0;
-}
-
-.ladder-legend {
-  display: flex;
-  justify-content: center;
-  gap: 14px;
-  margin-top: 10px;
-  font-size: 11px;
-  color: #64748b;
-}
-
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes pricePulse { 0%,100% { opacity:1 } 50% { opacity:0.6 } }
-

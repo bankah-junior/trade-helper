@@ -14,6 +14,7 @@ declare global {
 
       saveJournal(entry: JournalEntry): Promise<{ success: boolean }>
       getAllJournal(): Promise<JournalEntry[]>
+      deleteJournal(ids: string[]): Promise<{ success: boolean }>
 
       getSettings(): Promise<AppSettings>
       setSettings(s: Partial<AppSettings>): Promise<{ success: boolean }>

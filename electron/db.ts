@@ -73,6 +73,14 @@ export function saveJournal(entry: JournalEntry): void {
   write(db)
 }
 
+export function deleteJournalEntries(tradeIds: string[]): void {
+  const db = read()
+  const idSet = new Set(tradeIds)
+  db.trades  = db.trades.filter(t => !idSet.has(t.id))
+  db.journal = db.journal.filter(j => !idSet.has(j.tradeId))
+  write(db)
+}
+
 export function getAllJournal(): JournalEntry[] {
   return read().journal
 }

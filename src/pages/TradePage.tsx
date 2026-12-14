@@ -119,9 +119,9 @@ export default function TradePage() {
     setPosition(pos)
     setMultiPositions([])
     setFetchError('')
-    // Validate SL/TP
-    setNoSlWarning(pos.stopLoss === 0)
-    setNoTpWarning(pos.takeProfit === 0)
+    // MT5 returns 0.0 for no SL/TP — treat anything < 0.000001 as "not set"
+    setNoSlWarning(pos.stopLoss < 0.000001)
+    setNoTpWarning(pos.takeProfit < 0.000001)
   }
 
   const rr = position
@@ -133,7 +133,7 @@ export default function TradePage() {
     if (!src) { setError('Fetch a position from MT5 first.'); return }
 
     // Hard block: no SL
-    if (src.stopLoss === 0) {
+    if (src.stopLoss < 0.000001) {
       setNoSlWarning(true)
       setError('Set a Stop Loss in MT5 before locking. Your account is unprotected without one.')
       return

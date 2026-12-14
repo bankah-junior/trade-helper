@@ -11,8 +11,9 @@ contextBridge.exposeInMainWorld('api', {
   getAllTrades:    ()                                  => ipcRenderer.invoke(IPC.TRADE_GET_ALL),
   updateTrade:    (id: string, patch: unknown)        => ipcRenderer.invoke(IPC.TRADE_UPDATE, id, patch),
 
-  saveJournal:  (entry: unknown) => ipcRenderer.invoke(IPC.JOURNAL_SAVE, entry),
-  getAllJournal: ()               => ipcRenderer.invoke(IPC.JOURNAL_GET_ALL),
+  saveJournal:   (entry: unknown) => ipcRenderer.invoke(IPC.JOURNAL_SAVE, entry),
+  getAllJournal:  ()               => ipcRenderer.invoke(IPC.JOURNAL_GET_ALL),
+  deleteJournal:  (ids: string[]) => ipcRenderer.invoke(IPC.JOURNAL_DELETE, ids),
 
   getSettings: ()               => ipcRenderer.invoke(IPC.SETTINGS_GET),
   setSettings: (s: unknown)     => ipcRenderer.invoke(IPC.SETTINGS_SET, s),

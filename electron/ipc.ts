@@ -1,16 +1,18 @@
-import { ipcMain, BrowserWindow, app } from 'electron'
+import { ipcMain, BrowserWindow, app, Notification } from 'electron'
 import path from 'path'
 import { execFile } from 'child_process'
 import { IPC } from './types'
 import type { Trade, JournalEntry, AppSettings, Mt5Position, UnlockReason } from './types'
 import {
   saveTrade, getActiveTrade, getAllTrades, updateTrade,
-  saveJournal, getAllJournal, getSettings, setSettings,
+  saveJournal, getAllJournal, deleteJournalEntries,
+  getSettings, setSettings,
 } from './db'
 import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
 import { isMt5Running, suspendMt5, resumeMt5 } from './processManager'
+import { getMainWindow } from './main'
 
-// ── Python bridge helper ──────────────────────────────────────────────────────
+// ── Python bridge ─────────────────────────────────────────────────────────────
 
 function runBridge(args: string[]): Promise<unknown> {
   const { pythonPath } = getSettings()
@@ -27,50 +29,78 @@ function runBridge(args: string[]): Promise<unknown> {
   })
 }
 
-// ── Auto-detection poller ─────────────────────────────────────────────────────
+// ── Background poller ─────────────────────────────────────────────────────────
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let knownTickets = new Set<number>()
+let initialScanDone = false
 
 function startPoller() {
   if (pollTimer) return
   knownTickets.clear()
+  initialScanDone = false
 
   pollTimer = setInterval(async () => {
-    // Don't poll while locked
     if (getLockState().isLocked) return
 
     const result = await runBridge(['poll']) as Mt5Position[] | { error: string }
     if ('error' in result) return
 
-    const wins = BrowserWindow.getAllWindows()
-    const mainWin = wins.find(w => !w.isAlwaysOnTop())
-    if (!mainWin) return
+    const currentTickets = new Set(result.map(p => p.ticket))
+
+    if (!initialScanDone) {
+      // Seed known tickets on first scan — don't notify for already-open trades
+      for (const p of result) knownTickets.add(p.ticket)
+      initialScanDone = true
+      // Prune closed
+      for (const t of knownTickets) { if (!currentTickets.has(t)) knownTickets.delete(t) }
+      return
+    }
 
     for (const pos of result) {
       if (!knownTickets.has(pos.ticket)) {
         knownTickets.add(pos.ticket)
-        // Only notify for truly new positions (not on first scan)
-        if (knownTickets.size > result.length - 1) {
-          mainWin.webContents.send(IPC.NEW_POSITION_DETECTED, pos)
-        }
+        notifyNewPosition(pos)
       }
     }
 
-    // Prune closed positions from known set
-    const currentTickets = new Set(result.map(p => p.ticket))
-    for (const t of knownTickets) {
-      if (!currentTickets.has(t)) knownTickets.delete(t)
-    }
+    // Prune closed positions
+    for (const t of knownTickets) { if (!currentTickets.has(t)) knownTickets.delete(t) }
   }, 5000)
+}
+
+function notifyNewPosition(pos: Mt5Position) {
+  const main = getMainWindow()
+
+  if (main) {
+    // Show & focus the window so the toast is visible
+    main.show()
+    main.focus()
+    main.webContents.send(IPC.NEW_POSITION_DETECTED, pos)
+  } else {
+    // Window doesn't exist — use a native OS notification
+    if (Notification.isSupported()) {
+      const notif = new Notification({
+        title: `New position: ${pos.symbol} ${pos.direction}`,
+        body: `@ ${pos.entryPrice} — click to lock it`,
+        silent: false,
+      })
+      notif.on('click', () => {
+        if (main) { (main as BrowserWindow).show(); (main as BrowserWindow).focus() }
+        notif.close()
+      })
+      notif.show()
+    }
+  }
 }
 
 function stopPoller() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   knownTickets.clear()
+  initialScanDone = false
 }
 
-// ── IPC setup ─────────────────────────────────────────────────────────────────
+// ── IPC handlers ──────────────────────────────────────────────────────────────
 
 export function setupIpcHandlers() {
 
@@ -89,34 +119,31 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.LOCK_STATUS, () => getLockState())
 
   // Trades
-  ipcMain.handle(IPC.TRADE_SAVE,       (_e, t: Trade)                 => { saveTrade(t); return { success: true } })
-  ipcMain.handle(IPC.TRADE_GET_ACTIVE, ()                              => getActiveTrade())
-  ipcMain.handle(IPC.TRADE_GET_ALL,    ()                              => getAllTrades())
+  ipcMain.handle(IPC.TRADE_SAVE,       (_e, t: Trade)                    => { saveTrade(t); return { success: true } })
+  ipcMain.handle(IPC.TRADE_GET_ACTIVE, ()                                 => getActiveTrade())
+  ipcMain.handle(IPC.TRADE_GET_ALL,    ()                                 => getAllTrades())
   ipcMain.handle(IPC.TRADE_UPDATE,     (_e, id: string, p: Partial<Trade>) => { updateTrade(id, p); return { success: true } })
 
   // Journal
-  ipcMain.handle(IPC.JOURNAL_SAVE,    (_e, e: JournalEntry) => { saveJournal(e); return { success: true } })
-  ipcMain.handle(IPC.JOURNAL_GET_ALL, ()                    => getAllJournal())
+  ipcMain.handle(IPC.JOURNAL_SAVE,    (_e, e: JournalEntry)    => { saveJournal(e); return { success: true } })
+  ipcMain.handle(IPC.JOURNAL_GET_ALL, ()                        => getAllJournal())
+  ipcMain.handle(IPC.JOURNAL_DELETE,  (_e, ids: string[])       => { deleteJournalEntries(ids); return { success: true } })
 
   // Settings
-  ipcMain.handle(IPC.SETTINGS_GET, ()                          => getSettings())
-  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>) => { setSettings(p); return { success: true } })
+  ipcMain.handle(IPC.SETTINGS_GET, ()                             => getSettings())
+  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>)  => { setSettings(p); return { success: true } })
 
-  // MT5 — fetch all positions (with current price)
-  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, () => runBridge(['positions']))
-
-  // MT5 — fetch single tick for live overlay price
-  ipcMain.handle(IPC.MT5_FETCH_TICK, (_e, symbol: string) => runBridge(['tick', symbol]))
-
-  // MT5 — auto-detection poller
-  ipcMain.handle(IPC.MT5_POLL_START, () => { startPoller(); return { success: true } })
-  ipcMain.handle(IPC.MT5_POLL_STOP,  () => { stopPoller();  return { success: true } })
+  // MT5 bridge
+  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridge(['positions']))
+  ipcMain.handle(IPC.MT5_FETCH_TICK,      (_e, symbol: string) => runBridge(['tick', symbol]))
+  ipcMain.handle(IPC.MT5_POLL_START,      ()                   => { startPoller(); return { success: true } })
+  ipcMain.handle(IPC.MT5_POLL_STOP,       ()                   => { stopPoller();  return { success: true } })
 
   // Process
   ipcMain.handle(IPC.PROCESS_SUSPEND, () => suspendMt5())
   ipcMain.handle(IPC.PROCESS_RESUME,  () => resumeMt5())
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
-  // Start the poller immediately when app is ready
+  // Start poller immediately — runs in background regardless of UI
   startPoller()
 }
