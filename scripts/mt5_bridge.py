@@ -44,6 +44,7 @@ if cmd == "positions":
     result = []
     for p in positions:
         tick = mt5.symbol_info_tick(p.symbol)
+        info = mt5.symbol_info(p.symbol)
         current = (tick.bid if p.type == 0 else tick.ask) if tick else None
         result.append({
             "ticket":       p.ticket,
@@ -55,6 +56,7 @@ if cmd == "positions":
             "lotSize":      p.volume,
             "profit":       p.profit,
             "currentPrice": current,
+            "pointSize": info.point if info else None,
             "assetClass":   classify_symbol(p.symbol),
         })
     mt5.shutdown()
@@ -80,13 +82,19 @@ elif cmd == "tick":
 # ── poll — used for auto-detection of new positions ───────────────────────────
 elif cmd == "poll":
     positions = mt5.positions_get() or []
+    result = []
+    for p in positions:
+        info = mt5.symbol_info(p.symbol)
+        result.append({
+            "ticket": p.ticket, "symbol": p.symbol,
+            "direction": "BUY" if p.type == 0 else "SELL",
+            "entryPrice": p.price_open, "stopLoss": p.sl,
+            "takeProfit": p.tp, "lotSize": p.volume,
+            "profit": p.profit, "assetClass": classify_symbol(p.symbol),
+            "pointSize": info.point if info else None,
+        })
     mt5.shutdown()
-    out([{"ticket": p.ticket, "symbol": p.symbol,
-          "direction": "BUY" if p.type == 0 else "SELL",
-          "entryPrice": p.price_open, "stopLoss": p.sl,
-          "takeProfit": p.tp, "lotSize": p.volume,
-          "profit": p.profit, "assetClass": classify_symbol(p.symbol)}
-         for p in positions])
+    out(result)
 
 # ── check_closed <ticket> <entry> <sl> <tp> <direction> <symbol> ─────────────
 elif cmd == "check_closed":

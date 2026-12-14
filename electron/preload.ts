@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from './types'
+import type { PriceAlertEvent } from './types'
 
 contextBridge.exposeInMainWorld('api', {
   lockStart:        (tradeId: string, scheduledUnlockAt: number | null) => ipcRenderer.invoke(IPC.LOCK_START, tradeId, scheduledUnlockAt),
@@ -60,5 +61,20 @@ contextBridge.exposeInMainWorld('api', {
     const listener = (_e: Electron.IpcRendererEvent, theme: 'system' | 'dark' | 'light') => cb(theme)
     ipcRenderer.on(IPC.THEME_CHANGED, listener)
     return () => ipcRenderer.removeListener(IPC.THEME_CHANGED, listener)
+  },
+  onPriceUpdate: (cb: (data: { price: number }) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, data: { price: number }) => cb(data)
+    ipcRenderer.on(IPC.PRICE_UPDATE, listener)
+    return () => ipcRenderer.removeListener(IPC.PRICE_UPDATE, listener)
+  },
+  onPriceFeedError: (cb: (message: string) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, message: string) => cb(message)
+    ipcRenderer.on(IPC.PRICE_FEED_ERROR, listener)
+    return () => ipcRenderer.removeListener(IPC.PRICE_FEED_ERROR, listener)
+  },
+  onPriceAlert: (cb: (event: PriceAlertEvent) => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, event: PriceAlertEvent) => cb(event)
+    ipcRenderer.on(IPC.PRICE_ALERT, listener)
+    return () => ipcRenderer.removeListener(IPC.PRICE_ALERT, listener)
   },
 })

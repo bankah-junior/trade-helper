@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Save, Moon, Sun, Monitor, Plus, X } from 'lucide-react'
 import type { AppSettings } from '../../electron/types'
+import { DEFAULT_PRICE_SYMBOL_MAPPINGS } from '../../electron/priceAlert'
 
 const DEFAULT: AppSettings = {
   unlockCountdownSeconds: 60,
@@ -12,6 +13,7 @@ const DEFAULT: AppSettings = {
   blockedApps: [],
   lockStyle: 'widget',
   showWidget: true,
+  priceSymbolMappings: DEFAULT_PRICE_SYMBOL_MAPPINGS,
 }
 
 export default function SettingsPage() {
@@ -141,6 +143,18 @@ export default function SettingsPage() {
 
       {/* MT5 */}
       <div className="card">
+        <h3 style={{ marginBottom: 8, fontWeight: 700 }}>Price feed symbol mappings</h3>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+          Common dot suffixes such as .m are stripped automatically. Add an exact mapping for other broker aliases; defaults map GOLD to XAUUSD and US100/NAS100 to USTEC_X100.
+        </p>
+        <PriceSymbolMappings
+          mappings={settings.priceSymbolMappings}
+          onChange={priceSymbolMappings => setSettings(s => ({ ...s, priceSymbolMappings }))}
+        />
+      </div>
+
+      {/* MT5 */}
+      <div className="card">
         <h3 style={{ marginBottom: 20, fontWeight: 700 }}>MT5 Connection</h3>
         <div className="form-grid">
           <div className="form-group">
@@ -205,6 +219,55 @@ export default function SettingsPage() {
         <span style={{ display: 'block', marginTop: 6 }}>
           On Windows, the uninstaller will offer to delete this file. On macOS/Linux, delete it manually to wipe all data.
         </span>
+      </div>
+    </div>
+  )
+}
+
+function PriceSymbolMappings({
+  mappings,
+  onChange,
+}: {
+  mappings: Record<string, string>
+  onChange: (mappings: Record<string, string>) => void
+}) {
+  const [mt5Symbol, setMt5Symbol] = useState('')
+  const [feedSymbol, setFeedSymbol] = useState('')
+  const entries = Object.entries(mappings ?? {})
+
+  function addMapping() {
+    const key = mt5Symbol.trim().toUpperCase()
+    const value = feedSymbol.trim().toUpperCase()
+    if (!key || !value) return
+    onChange({ ...mappings, [key]: value })
+    setMt5Symbol('')
+    setFeedSymbol('')
+  }
+
+  return (
+    <div>
+      {entries.map(([key, value]) => (
+        <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <span style={{ flex: 1, fontFamily: 'monospace' }}>{key}</span>
+          <span style={{ color: 'var(--text-muted)' }}>→</span>
+          <span style={{ flex: 1, fontFamily: 'monospace' }}>{value}</span>
+          <button className="btn btn-ghost" onClick={() => {
+            const next = { ...mappings }
+            delete next[key]
+            onChange(next)
+          }} aria-label={`Remove mapping for ${key}`} style={{ padding: 6 }}>
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input value={mt5Symbol} onChange={e => setMt5Symbol(e.target.value)}
+          placeholder="MT5 symbol (e.g. GOLD)" aria-label="MT5 symbol" />
+        <input value={feedSymbol} onChange={e => setFeedSymbol(e.target.value)}
+          placeholder="BiQuote symbol (e.g. XAUUSD)" aria-label="BiQuote symbol" />
+        <button className="btn btn-primary" onClick={addMapping} style={{ padding: '8px 14px' }}>
+          <Plus size={14} />
+        </button>
       </div>
     </div>
   )

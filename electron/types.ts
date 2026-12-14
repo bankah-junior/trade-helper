@@ -3,6 +3,7 @@ export type AssetClass     = 'commodity' | 'forex' | 'crypto' | 'index' | 'stock
 export type TradeStatus    = 'active' | 'completed' | 'cancelled'
 export type UnlockReason   = 'tp_hit' | 'sl_hit' | 'manual_close' | 'auto_timer' | 'management'
 export type ManagementAction = 'breakeven' | 'trail_stop' | 'partial_close'
+export type PriceAlertMode = 'none' | 'price' | 'points'
 
 export interface Trade {
   id: string
@@ -14,6 +15,13 @@ export interface Trade {
   takeProfit: number
   lotSize: number
   notes: string
+  priceAlertMode: PriceAlertMode
+  priceAlertValues?: number[]
+  priceAlertValue?: number | null
+  pointSize?: number | null
+  priceAlertTriggered?: boolean
+  priceAlertTriggeredPrice?: number | null
+  priceAlertEvents?: PriceAlertEvent[]
   status: TradeStatus
   createdAt: number
   lockedAt: number
@@ -43,6 +51,7 @@ export interface AppSettings {
   blockedApps: string[]
   lockStyle: 'widget' | 'fullscreen'   // widget = floating panel, fullscreen = overlay
   showWidget: boolean                   // whether the widget is visible (default true)
+  priceSymbolMappings: Record<string, string>
 }
 
 export interface Mt5Position {
@@ -55,7 +64,14 @@ export interface Mt5Position {
   lotSize: number
   profit: number
   currentPrice: number | null
+  pointSize: number | null
   assetClass: AssetClass
+}
+
+export interface PriceAlertEvent {
+  price: number
+  target: number
+  mode: Exclude<PriceAlertMode, 'none'>
 }
 
 export interface Mt5Tick {
@@ -88,6 +104,9 @@ export const IPC = {
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   THEME_CHANGED: 'settings:theme-changed',
+  PRICE_UPDATE: 'price:update',
+  PRICE_FEED_ERROR: 'price:feed-error',
+  PRICE_ALERT: 'price:alert',
 
   MT5_FETCH_POSITIONS: 'mt5:fetch-positions',
   MT5_FETCH_TICK:      'mt5:fetch-tick',

@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import type { Trade, JournalEntry, AppSettings } from './types'
+import { DEFAULT_PRICE_SYMBOL_MAPPINGS } from './priceAlert'
 
 const DEFAULTS: AppSettings = {
   unlockCountdownSeconds: 60,
@@ -13,6 +14,7 @@ const DEFAULTS: AppSettings = {
   blockedApps: [],
   lockStyle: 'widget',
   showWidget: true,
+  priceSymbolMappings: DEFAULT_PRICE_SYMBOL_MAPPINGS,
 }
 
 interface DbData {

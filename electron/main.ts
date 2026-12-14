@@ -212,7 +212,7 @@ export function createTimerWindow(symbol: string, action: string) {
   if (timerWindow) { timerWindow.focus(); return }
 
   const { width, height } = screen.getPrimaryDisplay().workAreaSize
-  const W = 220, H = 130
+  const W = 190, H = 190
 
   timerWindow = new BrowserWindow({
     width: W, height: H,

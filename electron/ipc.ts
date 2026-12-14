@@ -1,8 +1,11 @@
-import { ipcMain, BrowserWindow, app, Notification } from 'electron'
+import { ipcMain, BrowserWindow, app, Notification, shell } from 'electron'
 import path from 'path'
 import { execFile } from 'child_process'
 import { IPC } from './types'
 import type { Trade, JournalEntry, AppSettings, Mt5Position, Mt5CloseResult, UnlockReason } from './types'
+import { getPriceAlertTargets, hasReachedPriceAlert, isPriceAlertMode, resolvePriceSymbol } from './priceAlert'
+import type { BiQuoteTick } from './priceFeed'
+import { stopBiQuoteFeed, subscribeToBiQuote } from './priceFeed'
 import {
   saveTrade, getActiveTrade, getAllTrades, updateTrade,
   saveJournal, getAllJournal, deleteJournalEntries,
@@ -42,6 +45,79 @@ function runBridge(args: string[]): Promise<unknown> {
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let knownTickets = new Set<number>()
 let initialScanDone = false
+let priceStreamSymbol: string | null = null
+
+function handleBiQuoteTick(expectedSymbol: string, tick: BiQuoteTick) {
+  const trade = getActiveTrade()
+  const mode = trade?.priceAlertMode
+  if (!trade || !isPriceAlertMode(mode)) return
+
+  const mappings = getSettings().priceSymbolMappings ?? {}
+  const quoteSymbol = resolvePriceSymbol(trade.symbol, mappings)
+  if (quoteSymbol.toUpperCase() !== expectedSymbol.toUpperCase()) return
+
+  const age = tick.timestamp ? (Date.now() - Date.parse(tick.timestamp)) / 1000 : null
+  if (tick.stale === true || tick.marketState?.toLowerCase() === 'closed' ||
+      (typeof tick.quoteAgeSeconds === 'number' && tick.quoteAgeSeconds > 30) ||
+      (age !== null && (!Number.isFinite(age) || age > 30))) {
+    broadcastToOverlays(IPC.PRICE_FEED_ERROR, `BiQuote has no fresh price for ${quoteSymbol}.`)
+    return
+  }
+  if (!Number.isFinite(tick.bid) || tick.bid <= 0 ||
+      !Number.isFinite(tick.ask) || tick.ask <= 0) {
+    broadcastToOverlays(IPC.PRICE_FEED_ERROR, `BiQuote returned invalid prices for ${quoteSymbol}.`)
+    return
+  }
+
+  const price = trade.direction === 'BUY' ? tick.bid : tick.ask
+  broadcastToOverlays(IPC.PRICE_UPDATE, { price, symbol: quoteSymbol })
+  const targets = getPriceAlertTargets(trade)
+  const previousEvents = Array.isArray(trade.priceAlertEvents) ? trade.priceAlertEvents : []
+  const triggeredTargets = new Set(previousEvents.map(event => event.target))
+  if (trade.priceAlertTriggered && previousEvents.length === 0 && targets[0]) {
+    triggeredTargets.add(targets[0].target)
+  }
+  const reachedEvents = targets
+    .filter(({ target }) => !triggeredTargets.has(target) && hasReachedPriceAlert(trade, price, target))
+    .map(({ target }) => ({ price, target, mode }))
+  if (reachedEvents.length === 0) return
+
+  updateTrade(trade.id, {
+    priceAlertTriggered: true,
+    priceAlertTriggeredPrice: price,
+    priceAlertEvents: [...previousEvents, ...reachedEvents],
+  })
+  for (const event of reachedEvents) broadcastToOverlays(IPC.PRICE_ALERT, event)
+  shell.beep()
+}
+
+function stopPriceStream() {
+  priceStreamSymbol = null
+  void stopBiQuoteFeed().catch(error => console.error('Could not stop BiQuote stream:', error))
+}
+
+function ensurePriceStream(trade: Trade) {
+  if (!isPriceAlertMode(trade.priceAlertMode) || getPriceAlertTargets(trade).length === 0) {
+    if (priceStreamSymbol) stopPriceStream()
+    return
+  }
+
+  const quoteSymbol = resolvePriceSymbol(trade.symbol, getSettings().priceSymbolMappings ?? {})
+  if (priceStreamSymbol === quoteSymbol) return
+  priceStreamSymbol = quoteSymbol
+  void subscribeToBiQuote(
+    quoteSymbol,
+    tick => handleBiQuoteTick(quoteSymbol, tick),
+    error => {
+      if (priceStreamSymbol === quoteSymbol) priceStreamSymbol = null
+      broadcastToOverlays(IPC.PRICE_FEED_ERROR, `BiQuote connection failed for ${quoteSymbol}: ${error}`)
+    },
+  ).catch(error => {
+    if (priceStreamSymbol === quoteSymbol) priceStreamSymbol = null
+    const message = error instanceof Error ? error.message : String(error)
+    broadcastToOverlays(IPC.PRICE_FEED_ERROR, `BiQuote connection failed for ${quoteSymbol}: ${message}`)
+  })
+}
 
 function startPoller() {
   if (pollTimer) return
@@ -58,6 +134,8 @@ function startPoller() {
 
       const trade = getActiveTrade()
       if (!trade) return
+
+      ensurePriceStream(trade)
 
       const positions = await runBridge(['poll']) as Mt5Position[] | { error: string }
       if ('error' in positions) return
@@ -89,6 +167,8 @@ function startPoller() {
       }
       return
     }
+
+    if (priceStreamSymbol) stopPriceStream()
 
     // ── Not locked: watch for new positions ───────────────────────────────────
     const result = await runBridge(['poll']) as Mt5Position[] | { error: string }

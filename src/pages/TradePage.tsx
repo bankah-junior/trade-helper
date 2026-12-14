@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { Lock, Download, AlertCircle, RefreshCw, AlertTriangle, X, Zap } from 'lucide-react'
-import type { Trade, AssetClass, Mt5Position } from '../../electron/types'
+import { Lock, Download, AlertCircle, RefreshCw, AlertTriangle, X, Zap, Plus } from 'lucide-react'
+import type { Trade, AssetClass, Mt5Position, PriceAlertMode } from '../../electron/types'
 import { generateId, riskReward } from '../utils'
+import { getPriceAlertTargets } from '../../electron/priceAlert'
 
 // ── New-position toast ────────────────────────────────────────────────────────
 
@@ -73,6 +74,8 @@ export default function TradePage() {
   // The only user-editable fields
   const [notes, setNotes] = useState('')
   const [scheduledUnlockAt, setScheduledUnlockAt] = useState('')
+  const [priceAlertMode, setPriceAlertMode] = useState<PriceAlertMode>('none')
+  const [priceAlertValues, setPriceAlertValues] = useState<string[]>([])
 
   // Validation / lock state
   const [noSlWarning, setNoSlWarning] = useState(false)
@@ -120,6 +123,8 @@ export default function TradePage() {
     setPosition(pos)
     setMultiPositions([])
     setFetchError('')
+    setPriceAlertMode('none')
+    setPriceAlertValues([])
     // MT5 returns 0.0 for no SL/TP — treat anything < 0.000001 as "not set"
     setNoSlWarning(pos.stopLoss < 0.000001)
     setNoTpWarning(pos.takeProfit < 0.000001)
@@ -128,6 +133,15 @@ export default function TradePage() {
   const rr = position
     ? riskReward(position.entryPrice, position.stopLoss, position.takeProfit)
     : null
+  const priceAlertTargets = position && priceAlertMode !== 'none'
+    ? priceAlertValues.map(value => getPriceAlertTargets({
+        entryPrice: position.entryPrice,
+        direction: position.direction,
+        priceAlertMode,
+        priceAlertValues: [Number(value)],
+        pointSize: position.pointSize,
+      })[0] ?? null)
+    : []
 
   async function handleLock(overridePos?: Mt5Position) {
     const src = overridePos ?? position
@@ -137,6 +151,18 @@ export default function TradePage() {
     if (src.stopLoss < 0.000001) {
       setNoSlWarning(true)
       setError('Set a Stop Loss in MT5 before locking. Your account is unprotected without one.')
+      return
+    }
+
+    const alertValues = priceAlertValues.map(Number)
+    if (src === position && priceAlertMode !== 'none' &&
+        (alertValues.length === 0 ||
+         alertValues.some(value => !Number.isFinite(value) || value <= 0) ||
+         new Set(alertValues).size !== alertValues.length ||
+         (priceAlertMode === 'points' && (!src.pointSize || src.pointSize <= 0)))) {
+      setError(priceAlertMode === 'points' && !src.pointSize
+        ? 'MT5 did not provide the symbol point size. Choose a custom price alert instead.'
+        : 'Enter one or more unique, positive price alert values.')
       return
     }
 
@@ -151,6 +177,13 @@ export default function TradePage() {
       takeProfit: src.takeProfit,
       lotSize: src.lotSize,
       notes,
+      priceAlertMode: src === position ? priceAlertMode : 'none',
+      priceAlertValues: src === position && priceAlertMode !== 'none' ? alertValues : [],
+      priceAlertValue: src === position && priceAlertMode !== 'none' ? alertValues[0] : null,
+      pointSize: src.pointSize,
+      priceAlertTriggered: false,
+      priceAlertTriggeredPrice: null,
+      priceAlertEvents: [],
       status: 'active',
       createdAt: Date.now(),
       lockedAt: Date.now(),
@@ -323,6 +356,64 @@ export default function TradePage() {
               )}
 
               <div className="form-grid">
+                <div className="form-group full-width">
+                  <label>Price alert (optional)</label>
+                  <select value={priceAlertMode} onChange={e => {
+                    const mode = e.target.value as PriceAlertMode
+                    setPriceAlertMode(mode)
+                    setPriceAlertValues(mode === 'none' ? [] : current => current.length ? current : [''])
+                  }}>
+                    <option value="none">No alert</option>
+                    <option value="price">Custom price level</option>
+                    <option value="points">Favorable points from entry</option>
+                  </select>
+                  {priceAlertMode !== 'none' && (
+                    <>
+                      {priceAlertValues.map((value, index) => (
+                        <div key={index}>
+                          <div style={{ display:'flex', gap:8 }}>
+                            <input
+                              type="number"
+                              min={priceAlertMode === 'points' ? 1 : 0}
+                              step={priceAlertMode === 'points' ? 1 : position.pointSize ?? 'any'}
+                              value={value}
+                              onChange={e => setPriceAlertValues(values =>
+                                values.map((current, i) => i === index ? e.target.value : current))}
+                              placeholder={priceAlertMode === 'points' ? 'MT5 points' : 'Price'}
+                            />
+                            {priceAlertValues.length > 1 && (
+                              <button type="button" className="btn btn-ghost"
+                                onClick={() => setPriceAlertValues(values => values.filter((_, i) => i !== index))}
+                                aria-label={`Remove alert target ${index + 1}`} style={{ padding: '8px 12px' }}>
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                          {priceAlertTargets[index] && (
+                            <span style={{ fontSize:11, color:'var(--text-muted)' }}>
+                              Target price: {priceAlertTargets[index]?.target}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                      <button type="button" className="btn btn-ghost"
+                        onClick={() => setPriceAlertValues(values => [...values, ''])}
+                        style={{ justifyContent:'center' }}>
+                        <Plus size={14} /> Add another target
+                      </button>
+                      <span style={{ fontSize:11, color:'var(--text-muted)' }}>
+                        {priceAlertMode === 'points' && !position.pointSize
+                          ? 'MT5 point size is unavailable for this symbol.'
+                          : priceAlertMode === 'points'
+                            ? 'Enter each favorable distance from entry in MT5 points.'
+                            : 'Enter each price level that should trigger an alert.'}
+                      </span>
+                    </>
+                  )}
+                  <span style={{ fontSize:11, color:'var(--text-muted)' }}>
+                    The widget will change color and beep when BiQuote reaches the target. Its quote may differ from your MT5 broker's price.
+                  </span>
+                </div>
                 <div className="form-group full-width">
                   <label>Auto-unlock at (optional)</label>
                   <input type="datetime-local" value={scheduledUnlockAt} onChange={e => setScheduledUnlockAt(e.target.value)} />

@@ -22,6 +22,31 @@
   overflow-y: auto;
   -webkit-app-region: drag;   /* entire widget is draggable */
 }
+[data-window="widget"] .wg-price-alert {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, var(--bg-primary));
+}
+[data-window="widget"] .wg-alert-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--warning);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+[data-window="widget"] .wg-feed-warning {
+  padding: 5px 7px;
+  border: 1px solid var(--danger);
+  border-radius: 5px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
 
 /* Make interactive elements non-draggable */
 [data-window="widget"] button,

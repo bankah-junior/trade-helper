@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react'
 import { Lock, Settings2, X, ChevronDown, ChevronUp } from 'lucide-react'
-import type { Trade } from '../../electron/types'
+import type { Trade, PriceAlertEvent } from '../../electron/types'
 import { formatDuration, riskReward } from '../utils'
 import { useWindowTheme } from '../hooks/useTheme'
+import { getPriceAlertTarget, getPriceAlertTargets, isPriceAlertMode } from '../../electron/priceAlert'
 import './WidgetPage.css'
 
 type WidgetStep = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
@@ -13,6 +14,10 @@ export default function WidgetPage() {
   const [elapsed, setElapsed] = useState(0)
   const [step, setStep]       = useState<WidgetStep>('idle')
   const [expanded, setExpanded] = useState(false)
+  const [livePrice, setLivePrice] = useState<number | null>(null)
+  const [liveSymbol, setLiveSymbol] = useState('')
+  const [priceFeedError, setPriceFeedError] = useState('')
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlertEvent[]>([])
 
   // Close flow
   const [closeNote, setCloseNote]   = useState('')
@@ -37,12 +42,44 @@ export default function WidgetPage() {
   }, [])
 
   useEffect(() => {
-    window.api.getActiveTrade().then(setTrade)
+    window.api.getActiveTrade().then(activeTrade => {
+      setTrade(activeTrade)
+      if (activeTrade?.priceAlertEvents?.length) {
+        setPriceAlerts(activeTrade.priceAlertEvents)
+      } else if (activeTrade?.priceAlertTriggered && activeTrade.priceAlertTriggeredPrice != null &&
+          isPriceAlertMode(activeTrade.priceAlertMode)) {
+        const target = getPriceAlertTarget(activeTrade)
+        if (target !== null) {
+          setPriceAlerts([{
+            price: activeTrade.priceAlertTriggeredPrice,
+            target,
+            mode: activeTrade.priceAlertMode,
+          }])
+        }
+      }
+    })
     const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
     const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
       setAutoReason(reason); setAutoProfit(profit); setStep('auto-closed')
     })
-    return () => { offCountdown(); offAutoClose() }
+    const offPriceUpdate = window.api.onPriceUpdate(({ price, symbol }) => {
+      setLivePrice(price)
+      setLiveSymbol(symbol)
+      setPriceFeedError('')
+    })
+    const offPriceFeedError = window.api.onPriceFeedError(setPriceFeedError)
+    const offPriceAlert = window.api.onPriceAlert(event => {
+      setPriceAlerts(alerts => alerts.some(alert => alert.target === event.target)
+        ? alerts
+        : [...alerts, event])
+    })
+    return () => {
+      offCountdown()
+      offAutoClose()
+      offPriceUpdate()
+      offPriceFeedError()
+      offPriceAlert()
+    }
   }, [])
 
   useEffect(() => {
@@ -93,10 +130,12 @@ export default function WidgetPage() {
   )
 
   const rr = riskReward(trade.entryPrice, trade.stopLoss, trade.takeProfit)
+  const alertTargets = getPriceAlertTargets(trade)
+  const rootClassName = `wg-root${priceAlerts.length ? ' wg-price-alert' : ''}`
 
   // ── Expanded journal / modal states ────────────────────────────────────────
   if (step === 'close') return (
-    <div className="wg-root wg-modal">
+    <div className={`${rootClassName} wg-modal`}>
       <div className="wg-modal-title">Why are you closing?</div>
       <textarea className="wg-textarea"
         placeholder="Min 20 characters — no reason, no exit."
@@ -112,7 +151,7 @@ export default function WidgetPage() {
   )
 
   if (step === 'manage') return (
-    <div className="wg-root wg-modal">
+    <div className={`${rootClassName} wg-modal`}>
       <div className="wg-modal-title">Manage Position</div>
       {managingError && <div className="wg-error">{managingError}</div>}
       {[
@@ -135,14 +174,14 @@ export default function WidgetPage() {
   )
 
   if (step === 'countdown') return (
-    <div className="wg-root wg-modal" style={{ textAlign: 'center' }}>
+    <div className={`${rootClassName} wg-modal`} style={{ textAlign: 'center' }}>
       <div className="wg-countdown">{countdown}</div>
       <div className="wg-modal-title">Cooling off...</div>
     </div>
   )
 
   if (step === 'auto-closed') return (
-    <div className="wg-root wg-modal" style={{ textAlign: 'center' }}>
+    <div className={`${rootClassName} wg-modal`} style={{ textAlign: 'center' }}>
       <div style={{ fontSize: 28 }}>{autoReason === 'tp_hit' ? '🎯' : '🛑'}</div>
       <div className="wg-modal-title" style={{ color: autoReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
         {autoReason === 'tp_hit' ? 'Take Profit Hit!' : 'Stop Loss Hit'}
@@ -158,7 +197,7 @@ export default function WidgetPage() {
   )
 
   if (step === 'journal') return (
-    <div className="wg-root wg-modal">
+    <div className={`${rootClassName} wg-modal`}>
       <div className="wg-modal-title">Quick Journal</div>
       <div className="wg-row" style={{ marginBottom: 8 }}>
         {(['win','loss','breakeven','unknown'] as const).map(o => (
@@ -180,7 +219,7 @@ export default function WidgetPage() {
 
   // ── Idle — the main widget face ─────────────────────────────────────────────
   return (
-    <div className="wg-root">
+    <div className={rootClassName}>
       {/* Header row */}
       <div className="wg-header">
         <div className="wg-header-left">
@@ -201,12 +240,32 @@ export default function WidgetPage() {
         </div>
       </div>
 
+      {priceAlerts.map(alert => (
+        <div key={alert.target} className="wg-alert-banner" role="alert">
+          <strong>Price target reached</strong>
+          <span>{alert.price} (target {alert.target})</span>
+        </div>
+      ))}
+      {priceFeedError && (
+        <div className="wg-feed-warning" role="status">{priceFeedError}</div>
+      )}
+
       {/* Expanded details */}
       {expanded && (
         <div className="wg-details">
           <div className="wg-detail-row">
             <span>Entry</span><strong>{trade.entryPrice}</strong>
           </div>
+          {livePrice !== null && (
+            <div className="wg-detail-row">
+              <span>Live {liveSymbol}</span><strong>{livePrice}</strong>
+            </div>
+          )}
+          {alertTargets.map(({ value, target }) => (
+            <div key={value} className="wg-detail-row">
+              <span>Alert target</span><strong>{target}</strong>
+            </div>
+          ))}
           <div className="wg-detail-row">
             <span>SL</span><strong style={{ color: '#ef4444' }}>{trade.stopLoss > 0 ? trade.stopLoss : '—'}</strong>
           </div>

@@ -1,6 +1,6 @@
 {
   "name": "trade-helper",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "Trade discipline app — locks you out of MT5 so your trades can run",
   "type": "module",
   "main": "dist-electron/main.cjs",
@@ -12,7 +12,12 @@
     "app:start": "npm run app:build && electron .",
     "dist": "npm run app:build && electron-builder --publish never"
   },
-  "keywords": ["trading", "discipline", "mt5", "electron"],
+  "keywords": [
+    "trading",
+    "discipline",
+    "mt5",
+    "electron"
+  ],
   "author": {
     "name": "bankah-junior",
     "email": "bankah-junior@users.noreply.github.com"
@@ -30,9 +35,10 @@
     "vite": "^5.1.0"
   },
   "dependencies": {
+    "@microsoft/signalr": "^11.0.0",
+    "lucide-react": "^0.344.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-router-dom": "^6.22.0",
-    "lucide-react": "^0.344.0"
+    "react-router-dom": "^6.22.0"
   }
 }

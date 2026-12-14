@@ -1,4 +1,4 @@
-import type { Trade, JournalEntry, AppSettings, Mt5Position, Mt5Tick } from '../electron/types'
+import type { Trade, JournalEntry, AppSettings, Mt5Position, Mt5Tick, PriceAlertEvent } from '../electron/types'
 
 declare global {
   interface Window {
@@ -43,6 +43,9 @@ declare global {
       onNewPosition(cb: (pos: Mt5Position) => void): () => void
       onAutoClose(cb: (data: { reason: string; profit: number | null }) => void): () => void
       onThemeChange(cb: (theme: AppSettings['theme']) => void): () => void
+      onPriceUpdate(cb: (data: { price: number; symbol: string }) => void): () => void
+      onPriceFeedError(cb: (message: string) => void): () => void
+      onPriceAlert(cb: (event: PriceAlertEvent) => void): () => void
     }
   }
 }
