@@ -13,7 +13,10 @@
     "dist": "npm run app:build && electron-builder --publish never"
   },
   "keywords": ["trading", "discipline", "mt5", "electron"],
-  "author": "bankah-junior",
+  "author": {
+    "name": "bankah-junior",
+    "email": "bankah-junior@users.noreply.github.com"
+  },
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^20.11.0",
