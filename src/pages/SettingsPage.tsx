@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import type { AppSettings } from '../../shared/types'
+import type { AppSettings } from '../../electron/types'
 import { Save } from 'lucide-react'
 
 const DEFAULT: AppSettings = {
@@ -95,3 +95,4 @@ export default function SettingsPage() {
     </div>
   )
 }
+

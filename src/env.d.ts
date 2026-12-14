@@ -1,4 +1,4 @@
-import type { Trade, JournalEntry, AppSettings, UnlockReason } from '../shared/types'
+import type { Trade, JournalEntry, AppSettings, UnlockReason } from '../electron/types'
 
 declare global {
   interface Window {
@@ -29,3 +29,4 @@ declare global {
 }
 
 export {}
+

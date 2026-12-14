@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Lock, Unlock } from 'lucide-react'
-import type { Trade, AssetClass, Direction } from '../../shared/types'
+import type { Trade, AssetClass, Direction } from '../../electron/types'
 import { generateId, riskReward } from '../utils'
 
 const ASSET_CLASSES: AssetClass[] = ['commodity', 'forex', 'crypto', 'index', 'stock']
@@ -248,3 +248,4 @@ function Stat({ label, value, color }: { label: string; value: string | number; 
     </div>
   )
 }
+

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import type { Trade, JournalEntry } from '../../shared/types'
+import type { Trade, JournalEntry } from '../../electron/types'
 import { AlertTriangle, TrendingUp, TrendingDown, Award } from 'lucide-react'
 
 interface Stats {
@@ -140,3 +140,4 @@ function AverageRow({ label, value, warn }: { label: string; value: string; warn
     </div>
   )
 }
+

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import type { Trade, JournalEntry } from '../../shared/types'
+import type { Trade, JournalEntry } from '../../electron/types'
 import { formatDate, riskReward } from '../utils'
 import { AlertTriangle } from 'lucide-react'
 
@@ -109,3 +109,4 @@ function Mini({ label, value }: { label: string; value: string | number }) {
     </div>
   )
 }
+

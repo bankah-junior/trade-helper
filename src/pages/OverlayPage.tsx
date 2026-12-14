@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Lock, AlertTriangle, CheckCircle, XCircle, Clock } from 'lucide-react'
-import type { Trade, UnlockReason } from '../../shared/types'
+import type { Trade, UnlockReason } from '../../electron/types'
 import { riskReward, formatDuration } from '../utils'
 import './OverlayPage.css'
 
@@ -247,3 +247,4 @@ function StatBox({ label, value, color }: { label: string; value: string | numbe
     </div>
   )
 }
+

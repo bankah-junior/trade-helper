@@ -1,0 +1,59 @@
+appId: com.tradehelper.app
+productName: Trade Helper
+copyright: Copyright © bankah-junior
+artifactName: Trade-Helper-${version}-${os}-${arch}.${ext}
+
+directories:
+  buildResources: build
+  output: release
+
+# esbuild bundles main/preload into dist-electron/, Vite bundles renderer into dist/
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - '!**/*.map'
+asar: true
+
+extraMetadata:
+  main: dist-electron/main.cjs
+
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Trade Helper
+  artifactName: Trade-Helper-${version}-Setup.${ext}
+portable:
+  artifactName: Trade-Helper-${version}-Portable.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.finance
+  identity: null
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+
+linux:
+  icon: build/icon.png
+  category: Finance
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+
+publish:
+  provider: github
+  owner: bankah-junior
+  repo: trade-helper
+  releaseType: draft

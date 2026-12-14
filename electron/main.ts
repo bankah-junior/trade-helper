@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import path from 'path'
 import { setupIpcHandlers } from './ipc'
 
+// esbuild bundles everything into dist-electron/main.cjs so __dirname = dist-electron/
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
 let mainWindow: BrowserWindow | null = null
@@ -22,7 +23,8 @@ function createMainWindow() {
     minWidth: 800,
     minHeight: 600,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      // preload.cjs lives next to main.cjs in dist-electron/
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -35,7 +37,8 @@ function createMainWindow() {
     mainWindow.loadURL('http://localhost:5173')
     mainWindow.webContents.openDevTools()
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+    // dist/ is a sibling of dist-electron/
+    mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
 
   mainWindow.once('ready-to-show', () => {
@@ -61,7 +64,7 @@ export function createOverlayWindow() {
     resizable: false,
     movable: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -70,11 +73,10 @@ export function createOverlayWindow() {
 
   const overlayUrl = isDev
     ? 'http://localhost:5173/#/overlay'
-    : `file://${path.join(__dirname, '../renderer/index.html')}#/overlay`
+    : `file://${path.join(__dirname, '../dist/index.html')}#/overlay`
 
   overlayWindow.loadURL(overlayUrl)
 
-  // Prevent alt+f4, cmd+w etc from closing the overlay
   overlayWindow.on('close', (e) => {
     e.preventDefault()
   })
