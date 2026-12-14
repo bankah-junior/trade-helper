@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 type Theme = 'system' | 'dark' | 'light'
 
@@ -22,4 +22,15 @@ export function useTheme(theme: Theme) {
       return () => mq.removeEventListener('change', handler)
     }
   }, [theme])
+}
+
+export function useWindowTheme() {
+  const [theme, setTheme] = useState<Theme>('system')
+
+  useEffect(() => {
+    window.api.getSettings().then(settings => setTheme(settings.theme))
+    return window.api.onThemeChange(setTheme)
+  }, [])
+
+  useTheme(theme)
 }

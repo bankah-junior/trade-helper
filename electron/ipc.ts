@@ -17,6 +17,7 @@ import {
   showWidgetWindow, hideWidgetWindow,
   createTimerWindow, destroyTimerWindow,
   broadcastToOverlays,
+  resizeWidgetWindow,
 } from './main'
 
 // ── Python bridge ─────────────────────────────────────────────────────────────
@@ -211,7 +212,14 @@ export function setupIpcHandlers() {
 
   // Settings
   ipcMain.handle(IPC.SETTINGS_GET, ()                            => getSettings())
-  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>) => { setSettings(p); return { success: true } })
+  ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>) => {
+    setSettings(p)
+    if (p.theme) {
+      getMainWindow()?.webContents.send(IPC.THEME_CHANGED, p.theme)
+      broadcastToOverlays(IPC.THEME_CHANGED, p.theme)
+    }
+    return { success: true }
+  })
 
   // MT5 bridge
   ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridge(['positions']))
@@ -254,6 +262,9 @@ export function setupIpcHandlers() {
   // Widget show/hide
   ipcMain.handle(IPC.WIDGET_SHOW, () => { showWidgetWindow(); return { success: true } })
   ipcMain.handle(IPC.WIDGET_HIDE, () => { hideWidgetWindow(); return { success: true } })
+  ipcMain.handle(IPC.WIDGET_RESIZE, (_e, height: number) => ({
+    success: resizeWidgetWindow(height),
+  }))
 
   // Quit
   ipcMain.handle('app:quit', () => app.quit())

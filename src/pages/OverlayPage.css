@@ -7,10 +7,10 @@
 [data-window="overlay"] .ov-root {
   position: fixed;
   inset: 0;
-  background: #060b18;
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
-  color: #f1f5f9;
+  color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -22,7 +22,7 @@
   justify-content: center;
   gap: 14px;
   font-size: 14px;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 /* ── Idle layout: topbar + hero + bottombar ── */
@@ -38,7 +38,7 @@
   justify-content: space-between;
   align-items: center;
   padding: 20px 32px;
-  border-bottom: 1px solid rgba(255,255,255,0.05);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 [data-window="overlay"] .ov-topbar-left {
@@ -62,7 +62,7 @@
 [data-window="overlay"] .ov-topbar-right {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.05em;
 }
@@ -100,7 +100,7 @@
   font-weight: 900;
   letter-spacing: -0.02em;
   line-height: 1;
-  color: #f1f5f9;
+  color: var(--text-primary);
 }
 [data-window="overlay"] .ov-direction {
   font-size: 16px;
@@ -116,7 +116,7 @@
 [data-window="overlay"] .ov-quote {
   font-style: italic;
   font-size: clamp(14px, 1.6vw, 18px);
-  color: #334155;
+  color: var(--text-secondary);
   max-width: 560px;
   line-height: 1.7;
 }
@@ -125,8 +125,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  background: rgba(59,130,246,0.05);
-  border: 1px solid rgba(59,130,246,0.12);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 16px 20px;
   max-width: 560px;
@@ -142,7 +142,7 @@
 }
 [data-window="overlay"] .ov-plan-text {
   font-size: 14px;
-  color: #64748b;
+  color: var(--text-secondary);
   line-height: 1.6;
 }
 
@@ -152,7 +152,7 @@
   justify-content: center;
   gap: 12px;
   padding: 20px 32px;
-  border-top: 1px solid rgba(255,255,255,0.05);
+  border-top: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -175,15 +175,15 @@
 
 [data-window="overlay"] .ov-btn--manage {
   background: transparent;
-  border-color: #1e293b;
-  color: #64748b;
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
 [data-window="overlay"] .ov-btn--manage:hover { border-color: #f59e0b; color: #f59e0b; }
 
 [data-window="overlay"] .ov-btn--close {
   background: transparent;
-  border-color: #1e293b;
-  color: #475569;
+  border-color: var(--border);
+  color: var(--text-muted);
 }
 [data-window="overlay"] .ov-btn--close:hover { border-color: #ef4444; color: #ef4444; }
 
@@ -203,16 +203,16 @@
 
 [data-window="overlay"] .ov-btn--ghost {
   background: transparent;
-  border-color: #1e293b;
-  color: #64748b;
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
-[data-window="overlay"] .ov-btn--ghost:hover { border-color: #334155; color: #94a3b8; }
+[data-window="overlay"] .ov-btn--ghost:hover { border-color: var(--border); color: var(--text-primary); }
 
 /* ── Modal overlay ── */
 [data-window="overlay"] .ov-modal-wrap {
   position: fixed;
   inset: 0;
-  background: rgba(6,11,24,0.85);
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -220,8 +220,8 @@
   padding: 24px;
 }
 [data-window="overlay"] .ov-modal {
-  background: #0f172a;
-  border: 1px solid #1e293b;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
   border-radius: 16px;
   padding: 36px;
   width: 100%;
@@ -233,15 +233,15 @@
   font-size: 22px;
   font-weight: 800;
   margin-bottom: 8px;
-  color: #f1f5f9;
+  color: var(--text-primary);
 }
 [data-window="overlay"] .ov-modal-sub {
   font-size: 14px;
-  color: #64748b;
+  color: var(--text-secondary);
   margin-bottom: 24px;
   line-height: 1.6;
 }
-[data-window="overlay"] .ov-modal-sub strong { color: #94a3b8; }
+[data-window="overlay"] .ov-modal-sub strong { color: var(--text-primary); }
 
 [data-window="overlay"] .ov-modal-actions {
   display: flex;
@@ -276,8 +276,8 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  background: #0a1020;
-  border: 1px solid #1e293b;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px 16px;
   cursor: pointer;
@@ -288,17 +288,17 @@
 [data-window="overlay"] .ov-manage-opt:hover,
 [data-window="overlay"] .ov-manage-opt.selected {
   border-color: #3b82f6;
-  background: rgba(59,130,246,0.07);
+  background: var(--bg-primary);
 }
 [data-window="overlay"] .ov-manage-opt-emoji { font-size: 22px; flex-shrink: 0; }
 [data-window="overlay"] .ov-manage-opt-body {
   display: flex; flex-direction: column; gap: 2px;
 }
 [data-window="overlay"] .ov-manage-opt-label {
-  font-size: 14px; font-weight: 700; color: #f1f5f9;
+  font-size: 14px; font-weight: 700; color: var(--text-primary);
 }
 [data-window="overlay"] .ov-manage-opt-desc {
-  font-size: 12px; color: #64748b;
+  font-size: 12px; color: var(--text-secondary);
 }
 
 /* ── Fields ── */
@@ -308,16 +308,16 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #475569;
+  color: var(--text-muted);
   margin-bottom: 8px;
 }
 [data-window="overlay"] .ov-textarea {
   width: 100%;
-  background: #0a1020;
-  border: 1px solid #1e293b;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 12px 14px;
-  color: #f1f5f9;
+  color: var(--text-primary);
   font-size: 14px;
   font-family: inherit;
   resize: vertical;
@@ -329,11 +329,11 @@
 
 [data-window="overlay"] .ov-input {
   width: 100%;
-  background: #0a1020;
-  border: 1px solid #1e293b;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 14px;
-  color: #f1f5f9;
+  color: var(--text-primary);
   font-size: 14px;
   font-family: inherit;
   outline: none;
@@ -346,8 +346,8 @@
 }
 [data-window="overlay"] .ov-outcome-btn {
   flex: 1; padding: 10px 6px; border-radius: 8px;
-  border: 1px solid #1e293b; background: #0a1020;
-  color: #475569; font-size: 11px; font-weight: 800;
+  border: 1px solid var(--border); background: var(--bg-input);
+  color: var(--text-muted); font-size: 11px; font-weight: 800;
   cursor: pointer; transition: all 0.15s; font-family: inherit;
   letter-spacing: 0.05em;
 }

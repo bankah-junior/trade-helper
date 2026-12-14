@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
 
   widgetShow: () => ipcRenderer.invoke(IPC.WIDGET_SHOW),
   widgetHide: () => ipcRenderer.invoke(IPC.WIDGET_HIDE),
+  widgetResize: (height: number) => ipcRenderer.invoke(IPC.WIDGET_RESIZE, height),
 
   quit: () => ipcRenderer.invoke('app:quit'),
 
@@ -54,5 +55,10 @@ contextBridge.exposeInMainWorld('api', {
   onAutoClose: (cb: (data: { reason: string; profit: number | null }) => void) => {
     ipcRenderer.on(IPC.POSITION_AUTO_CLOSED, (_e, data) => cb(data))
     return () => ipcRenderer.removeAllListeners(IPC.POSITION_AUTO_CLOSED)
+  },
+  onThemeChange: (cb: (theme: 'system' | 'dark' | 'light') => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, theme: 'system' | 'dark' | 'light') => cb(theme)
+    ipcRenderer.on(IPC.THEME_CHANGED, listener)
+    return () => ipcRenderer.removeListener(IPC.THEME_CHANGED, listener)
   },
 })

@@ -87,6 +87,7 @@ export const IPC = {
 
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
+  THEME_CHANGED: 'settings:theme-changed',
 
   MT5_FETCH_POSITIONS: 'mt5:fetch-positions',
   MT5_FETCH_TICK:      'mt5:fetch-tick',
@@ -112,4 +113,5 @@ export const IPC = {
   // Widget
   WIDGET_SHOW: 'widget:show',
   WIDGET_HIDE: 'widget:hide',
+  WIDGET_RESIZE: 'widget:resize',
 } as const

@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react'
 import { Lock, Settings2, X, ChevronDown, ChevronUp } from 'lucide-react'
 import type { Trade } from '../../electron/types'
 import { formatDuration, riskReward } from '../utils'
+import { useWindowTheme } from '../hooks/useTheme'
 import './WidgetPage.css'
 
 type WidgetStep = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
 
 export default function WidgetPage() {
+  useWindowTheme()
   const [trade, setTrade]     = useState<Trade | null>(null)
   const [elapsed, setElapsed] = useState(0)
   const [step, setStep]       = useState<WidgetStep>('idle')
@@ -48,6 +50,17 @@ export default function WidgetPage() {
     const t = setInterval(() => setElapsed(Math.floor((Date.now() - trade.lockedAt) / 1000)), 1000)
     return () => clearInterval(t)
   }, [trade])
+
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>('.wg-root')
+    if (!root) return
+
+    const resizeToContent = () => window.api.widgetResize(Math.ceil(root.getBoundingClientRect().height))
+    const observer = new ResizeObserver(resizeToContent)
+    observer.observe(root)
+    resizeToContent()
+    return () => observer.disconnect()
+  }, [trade, step, expanded])
 
   async function startManagement() {
     if (!manageAction) return
@@ -177,7 +190,12 @@ export default function WidgetPage() {
         </div>
         <div className="wg-header-right">
           <span className="wg-elapsed">{formatDuration(elapsed)}</span>
-          <button className="wg-icon-btn" onClick={() => setExpanded(e => !e)} title="Details">
+          <button
+            className="wg-icon-btn"
+            onClick={() => setExpanded(e => !e)}
+            title={expanded ? 'Hide details' : 'Show details'}
+            aria-label={expanded ? 'Hide trade details' : 'Show trade details'}
+            aria-expanded={expanded}>
             {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         </div>

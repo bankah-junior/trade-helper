@@ -34,6 +34,7 @@ declare global {
 
       widgetShow(): Promise<{ success: boolean }>
       widgetHide(): Promise<{ success: boolean }>
+      widgetResize(height: number): Promise<{ success: boolean }>
       quit(): Promise<void>
 
       onLockReleased(cb: () => void): () => void
@@ -41,6 +42,7 @@ declare global {
       onManagementTick(cb: (secondsLeft: number) => void): () => void
       onNewPosition(cb: (pos: Mt5Position) => void): () => void
       onAutoClose(cb: (data: { reason: string; profit: number | null }) => void): () => void
+      onThemeChange(cb: (theme: AppSettings['theme']) => void): () => void
     }
   }
 }

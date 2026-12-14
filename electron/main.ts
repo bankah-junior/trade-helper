@@ -159,7 +159,7 @@ export function createWidgetWindow(visible: boolean = true) {
 
   // Start top-right of primary display
   const { width } = screen.getPrimaryDisplay().workAreaSize
-  const W = 280, H = 160
+  const W = 280, H = 140
 
   widgetWindow = new BrowserWindow({
     width: W, height: H,
@@ -196,6 +196,14 @@ export function showWidgetWindow() {
 
 export function hideWidgetWindow() {
   if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.hide()
+}
+
+export function resizeWidgetWindow(height: number) {
+  if (!widgetWindow || widgetWindow.isDestroyed() || !Number.isFinite(height)) return false
+  const [width, currentHeight] = widgetWindow.getContentSize()
+  const nextHeight = Math.max(1, Math.min(420, Math.round(height)))
+  if (currentHeight !== nextHeight) widgetWindow.setContentSize(width, nextHeight)
+  return true
 }
 
 // ── Timer window ──────────────────────────────────────────────────────────────

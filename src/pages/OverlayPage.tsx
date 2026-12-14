@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { Lock, Settings2, X, CheckCircle2, AlertTriangle } from 'lucide-react'
 import type { Trade } from '../../electron/types'
 import { formatDuration } from '../utils'
+import { useWindowTheme } from '../hooks/useTheme'
 import './OverlayPage.css'
 
 const QUOTES = [
@@ -20,6 +21,7 @@ const QUOTES = [
 type Step = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
 
 export default function OverlayPage() {
+  useWindowTheme()
   const [trade, setTrade]   = useState<Trade | null>(null)
   const [elapsed, setElapsed] = useState(0)
   const [quote]             = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
