@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react'
-import { Lock, AlertTriangle, Clock } from 'lucide-react'
-import type { Trade } from '../../electron/types'
+import React, { useState, useEffect, useRef } from 'react'
+import { Lock, AlertTriangle, Clock, TrendingUp, TrendingDown } from 'lucide-react'
+import type { Trade, Mt5Tick } from '../../electron/types'
 import { riskReward, formatDuration } from '../utils'
 import './OverlayPage.css'
 
@@ -21,7 +21,15 @@ export default function OverlayPage() {
   const [trade, setTrade] = useState<Trade | null>(null)
   const [elapsed, setElapsed] = useState(0)
   const [quote] = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
-  const [step, setStep] = useState<'idle' | 'choose' | 'countdown' | 'journal'>('idle')
+
+  // Live price state
+  const [currentPrice, setCurrentPrice] = useState<number | null>(null)
+  const [livePnl, setLivePnl] = useState<number | null>(null)
+  const [prevPrice, setPrevPrice] = useState<number | null>(null)
+  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Unlock flow
+  const [step, setStep] = useState<'idle'|'choose'|'countdown'|'journal'>('idle')
   const [unlockReason, setUnlockReason] = useState('')
   const [unlockNote, setUnlockNote] = useState('')
   const [countdown, setCountdown] = useState(0)
@@ -30,9 +38,12 @@ export default function OverlayPage() {
   const [reflection, setReflection] = useState('')
 
   useEffect(() => {
-    window.api.getActiveTrade().then(setTrade)
+    window.api.getActiveTrade().then(t => {
+      setTrade(t)
+      if (t) startTicker(t.symbol)
+    })
     const off = window.api.onCountdownTick(s => setCountdown(s))
-    return off
+    return () => { off(); stopTicker() }
   }, [])
 
   useEffect(() => {
@@ -41,11 +52,35 @@ export default function OverlayPage() {
     return () => clearInterval(t)
   }, [trade])
 
+  function startTicker(symbol: string) {
+    stopTicker()
+    // Fetch immediately, then every 3 seconds
+    fetchTick(symbol)
+    tickRef.current = setInterval(() => fetchTick(symbol), 3000)
+  }
+
+  function stopTicker() {
+    if (tickRef.current) { clearInterval(tickRef.current); tickRef.current = null }
+  }
+
+  async function fetchTick(symbol: string) {
+    const result = await window.api.mt5FetchTick(symbol)
+    if ('error' in result) return
+    const tick = result as Mt5Tick
+    // For BUY use bid (closing price), for SELL use ask
+    setCurrentPrice(prev => {
+      setPrevPrice(prev)
+      return tick.bid // we'll handle BUY/SELL in the component
+    })
+    if (tick.profit !== null) setLivePnl(tick.profit)
+  }
+
   async function proceedUnlock() {
     if (!trade || !unlockReason || !unlockNote.trim()) return
     setStep('countdown')
     await window.api.lockRelease(trade.id, unlockReason, unlockNote)
     setStep('journal')
+    stopTicker()
   }
 
   async function submitJournal() {
@@ -56,9 +91,18 @@ export default function OverlayPage() {
     })
   }
 
-  if (!trade) return <div className="overlay"><Lock size={48} color="#3b82f6" /><p style={{ marginTop:16, color:'#94a3b8' }}>Connecting...</p></div>
+  if (!trade) return (
+    <div className="overlay">
+      <Lock size={48} color="#3b82f6" />
+      <p style={{ marginTop:16, color:'#94a3b8' }}>Connecting...</p>
+    </div>
+  )
 
   const rr = riskReward(trade.entryPrice, trade.stopLoss, trade.takeProfit)
+  const price = currentPrice !== null
+    ? (trade.direction === 'BUY' ? currentPrice : currentPrice)
+    : null
+  const priceUp = prevPrice !== null && currentPrice !== null && currentPrice > prevPrice
 
   return (
     <div className="overlay">
@@ -71,35 +115,41 @@ export default function OverlayPage() {
           </div>
 
           <div className="overlay-body">
-            {/* Price Ladder */}
-            <PriceLadder trade={trade} />
+            {/* Price Ladder with live price */}
+            <PriceLadder trade={trade} currentPrice={price} />
 
-            {/* Trade meta */}
-            <div className="overlay-meta">
-              <div className="meta-row">
-                <span>Symbol</span><strong>{trade.symbol}</strong>
+            {/* Right side: stats + live P&L */}
+            <div className="overlay-right">
+              <div className="overlay-meta">
+                <MetaRow label="Symbol"    value={trade.symbol} />
+                <MetaRow label="Direction" value={trade.direction}
+                  valueColor={trade.direction==='BUY'?'#22c55e':'#ef4444'} />
+                <MetaRow label="Lot Size"  value={String(trade.lotSize)} />
+                <MetaRow label="R : R"     value={`1 : ${rr}`} valueColor="#f59e0b" />
+                <MetaRow
+                  label="Current Price"
+                  value={price !== null ? String(price) : '—'}
+                  valueColor={priceUp ? '#22c55e' : '#ef4444'}
+                  icon={price !== null ? (priceUp ? <TrendingUp size={13}/> : <TrendingDown size={13}/>) : undefined}
+                />
+                <MetaRow
+                  label="Live P&L"
+                  value={livePnl !== null ? `${livePnl>=0?'+':''}${livePnl.toFixed(2)}` : '—'}
+                  valueColor={livePnl !== null ? (livePnl>=0?'#22c55e':'#ef4444') : undefined}
+                />
+                <MetaRow
+                  label="In trade"
+                  value={formatDuration(elapsed)}
+                  icon={<Clock size={12}/>}
+                />
               </div>
-              <div className="meta-row">
-                <span>Direction</span>
-                <strong style={{ color: trade.direction==='BUY' ? '#22c55e' : '#ef4444' }}>{trade.direction}</strong>
-              </div>
-              <div className="meta-row">
-                <span>Lot Size</span><strong>{trade.lotSize}</strong>
-              </div>
-              <div className="meta-row">
-                <span>Risk : Reward</span><strong style={{ color:'#f59e0b' }}>1 : {rr}</strong>
-              </div>
-              <div className="meta-row">
-                <span style={{ display:'flex', alignItems:'center', gap:4 }}><Clock size={12} />In trade</span>
-                <strong>{formatDuration(elapsed)}</strong>
-              </div>
+
+              {trade.notes && (
+                <div className="overlay-plan">
+                  <span>Your plan: </span>{trade.notes}
+                </div>
+              )}
             </div>
-
-            {trade.notes && (
-              <div className="overlay-plan">
-                <span>Your plan: </span>{trade.notes}
-              </div>
-            )}
           </div>
 
           <button className="unlock-btn" onClick={() => setStep('choose')}>
@@ -114,22 +164,22 @@ export default function OverlayPage() {
           <p style={{ color:'#94a3b8', marginBottom:20, fontSize:14 }}>Be honest. This gets logged.</p>
 
           {[
-            { value:'tp_hit',                  label:'✅ Take profit hit' },
-            { value:'sl_hit',                  label:'🛑 Stop loss hit' },
-            { value:'manual_planned',           label:'📋 Planned exit (risk management)' },
-            { value:'manual_discipline_break',  label:'😰 I\'m scared / being emotional' },
+            { value:'tp_hit',                 label:'✅ Take profit hit' },
+            { value:'sl_hit',                 label:'🛑 Stop loss hit' },
+            { value:'manual_planned',          label:'📋 Planned exit (risk management)' },
+            { value:'manual_discipline_break', label:'😰 I\'m scared / being emotional' },
           ].map(o => (
             <button key={o.value}
-              className={`reason-btn ${unlockReason===o.value ? 'selected' : ''} ${o.value==='manual_discipline_break' ? 'dangerous' : ''}`}
+              className={`reason-btn${unlockReason===o.value?' selected':''}${o.value==='manual_discipline_break'?' dangerous':''}`}
               onClick={() => setUnlockReason(o.value)}>
               {o.label}
             </button>
           ))}
 
-          {unlockReason === 'manual_discipline_break' && (
+          {unlockReason==='manual_discipline_break' && (
             <div className="discipline-warning">
-              <AlertTriangle size={16} />
-              <span>This will be flagged as a <strong>discipline break</strong> in your journal. Is fear driving this?</span>
+              <AlertTriangle size={16}/>
+              <span>This will be flagged as a <strong>discipline break</strong>. Is fear driving this?</span>
             </div>
           )}
 
@@ -145,20 +195,20 @@ export default function OverlayPage() {
             <button className="btn-cancel" onClick={() => { setStep('idle'); setUnlockReason(''); setUnlockNote('') }}>
               Cancel — stay locked
             </button>
-            <button className={`btn-confirm ${!unlockReason || !unlockNote.trim() ? 'disabled' : ''}`}
-              onClick={proceedUnlock} disabled={!unlockReason || !unlockNote.trim()}>
+            <button className={`btn-confirm${!unlockReason||!unlockNote.trim()?' disabled':''}`}
+              onClick={proceedUnlock} disabled={!unlockReason||!unlockNote.trim()}>
               Confirm Unlock
             </button>
           </div>
         </div>
       )}
 
-      {step === 'countdown' && (
+      {step==='countdown' && (
         <div className="unlock-modal" style={{ textAlign:'center' }}>
           <div className="countdown-circle">{countdown}</div>
           <h2>Cooling off period</h2>
           <p style={{ color:'#94a3b8', marginTop:8 }}>Use this time to reconsider.</p>
-          {unlockReason === 'manual_discipline_break' && (
+          {unlockReason==='manual_discipline_break' && (
             <p style={{ color:'#f59e0b', marginTop:16, fontWeight:600 }}>
               Your trade is still live. Is this really the right move?
             </p>
@@ -166,7 +216,7 @@ export default function OverlayPage() {
         </div>
       )}
 
-      {step === 'journal' && (
+      {step==='journal' && (
         <div className="unlock-modal">
           <h2>Quick Journal</h2>
           <p style={{ color:'#94a3b8', marginBottom:20, fontSize:14 }}>30 seconds. Future you will thank you.</p>
@@ -186,7 +236,8 @@ export default function OverlayPage() {
 
           <div style={{ marginBottom:16 }}>
             <label style={{ display:'block', marginBottom:6, color:'#94a3b8', fontSize:12, fontWeight:600, textTransform:'uppercase' }}>P&amp;L (optional)</label>
-            <input type="number" className="unlock-input" placeholder="e.g. 45.20" value={pnl} onChange={e => setPnl(e.target.value)} />
+            <input type="number" className="unlock-input" placeholder="e.g. 45.20"
+              value={pnl} onChange={e => setPnl(e.target.value)} />
           </div>
 
           <div style={{ marginBottom:20 }}>
@@ -206,57 +257,94 @@ export default function OverlayPage() {
 
 // ── Price Ladder ──────────────────────────────────────────────────────────────
 
-function PriceLadder({ trade }: { trade: Trade }) {
-  const { entryPrice, stopLoss, takeProfit, direction } = trade
+function PriceLadder({ trade, currentPrice }: { trade: Trade; currentPrice: number | null }) {
+  const { entryPrice, stopLoss, takeProfit } = trade
 
-  const slDist = Math.abs(entryPrice - stopLoss)
-  const tpDist = Math.abs(takeProfit - entryPrice)
-  const totalRange = slDist + tpDist
+  // Determine ladder bounds — include current price in range
+  const prices = [stopLoss, entryPrice, takeProfit, currentPrice].filter(p => p !== null && p > 0) as number[]
+  const minPrice = Math.min(...prices)
+  const maxPrice = Math.max(...prices)
+  const range = maxPrice - minPrice || 1
 
-  // Convert price to % position on the ladder (0 = bottom, 100 = top)
-  const toPos = (price: number) => ((price - Math.min(stopLoss, takeProfit)) / totalRange) * 100
+  // Add 10% padding top and bottom
+  const pad = range * 0.1
+  const low  = minPrice - pad
+  const high = maxPrice + pad
+  const totalRange = high - low
 
-  const slPos = toPos(stopLoss)
+  const toPos = (price: number) => ((price - low) / totalRange) * 100
+
+  const slPos    = toPos(stopLoss)
   const entryPos = toPos(entryPrice)
-  const tpPos = toPos(takeProfit)
+  const tpPos    = toPos(takeProfit)
+  const curPos   = currentPrice ? toPos(currentPrice) : null
 
-  // For BUY: SL is below, TP is above. For SELL: reversed.
-  const isBuy = direction === 'BUY'
+  const isBuy = trade.direction === 'BUY'
+
+  // Profit zone: between entry and TP
+  const profitLow  = Math.min(entryPos, tpPos)
+  const profitHigh = Math.max(entryPos, tpPos)
+  // Loss zone: between entry and SL
+  const lossLow    = Math.min(entryPos, slPos)
+  const lossHigh   = Math.max(entryPos, slPos)
 
   return (
     <div className="price-ladder">
       <div className="ladder-track">
-        {/* Profit zone */}
-        <div className="ladder-zone profit-zone" style={{
-          bottom: `${Math.min(entryPos, tpPos)}%`,
-          height: `${Math.abs(tpPos - entryPos)}%`,
-        }} />
-        {/* Loss zone */}
-        <div className="ladder-zone loss-zone" style={{
-          bottom: `${Math.min(entryPos, slPos)}%`,
-          height: `${Math.abs(entryPos - slPos)}%`,
-        }} />
+        {/* Zones */}
+        <div className="ladder-zone profit-zone" style={{ bottom:`${profitLow}%`, height:`${profitHigh-profitLow}%` }} />
+        <div className="ladder-zone loss-zone"   style={{ bottom:`${lossLow}%`,   height:`${lossHigh-lossLow}%`     }} />
 
-        {/* TP line */}
-        <PriceLine pos={tpPos} price={takeProfit} label="TP" color="#22c55e" side="right" />
-        {/* Entry line */}
-        <PriceLine pos={entryPos} price={entryPrice} label="Entry" color="#3b82f6" side="left" bold />
-        {/* SL line */}
-        <PriceLine pos={slPos} price={stopLoss} label="SL" color="#ef4444" side="right" />
+        {/* TP */}
+        {takeProfit > 0 && <PriceLine pos={tpPos} label="TP"    price={takeProfit} color="#22c55e" side="right" />}
+        {/* Entry */}
+        <PriceLine pos={entryPos} label="Entry" price={entryPrice} color="#3b82f6"  side="left" bold />
+        {/* SL */}
+        {stopLoss > 0 && <PriceLine pos={slPos} label="SL"    price={stopLoss}  color="#ef4444" side="right" />}
+
+        {/* Current price — animated */}
+        {curPos !== null && (
+          <div className="ladder-line current-price-line" style={{ bottom:`${curPos}%` }}>
+            <div className="current-price-rule" />
+            <div className="current-price-label">
+              <span className="cur-dot" />
+              {currentPrice}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="ladder-legend">
+        <span style={{ color:'#22c55e' }}>■ Profit zone</span>
+        <span style={{ color:'#ef4444' }}>■ Loss zone</span>
+        <span style={{ color:'#f1f5f9' }}>● Live price</span>
       </div>
     </div>
   )
 }
 
 function PriceLine({ pos, price, label, color, side, bold }:
-  { pos: number; price: number; label: string; color: string; side: 'left'|'right'; bold?: boolean }) {
+  { pos: number; price: number; label: string; color: string; side:'left'|'right'; bold?: boolean }) {
   return (
-    <div className="ladder-line" style={{ bottom: `${pos}%` }}>
-      <div className="ladder-line-rule" style={{ background: color, opacity: bold ? 1 : 0.7 }} />
-      <div className={`ladder-line-label ${side}`} style={{ color, fontWeight: bold ? 800 : 600 }}>
+    <div className="ladder-line" style={{ bottom:`${pos}%` }}>
+      <div className="ladder-line-rule" style={{ background:color, opacity: bold?1:0.75 }} />
+      <div className={`ladder-line-label ${side}`} style={{ color, fontWeight: bold?800:600 }}>
         <span className="ladder-label-name">{label}</span>
         <span className="ladder-label-price">{price}</span>
       </div>
+    </div>
+  )
+}
+
+function MetaRow({ label, value, valueColor, icon }: {
+  label: string; value: string; valueColor?: string; icon?: React.ReactNode
+}) {
+  return (
+    <div className="meta-row">
+      <span>{label}</span>
+      <strong style={{ color: valueColor ?? '#f1f5f9', display:'flex', alignItems:'center', gap:4 }}>
+        {icon}{value}
+      </strong>
     </div>
   )
 }

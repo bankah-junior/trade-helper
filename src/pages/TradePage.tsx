@@ -1,41 +1,99 @@
-import React, { useState, useEffect } from 'react'
-import { Lock, Download, AlertCircle, RefreshCw } from 'lucide-react'
-import type { Trade, AssetClass, Direction, Mt5Position } from '../../electron/types'
+import React, { useState, useEffect, useCallback } from 'react'
+import { Lock, Download, AlertCircle, RefreshCw, AlertTriangle, X, Zap } from 'lucide-react'
+import type { Trade, AssetClass, Mt5Position } from '../../electron/types'
 import { generateId, riskReward } from '../utils'
 
-const ASSET_CLASSES: AssetClass[] = ['commodity', 'forex', 'crypto', 'index', 'stock']
+// ── New-position toast ────────────────────────────────────────────────────────
 
-const SYMBOL_SUGGESTIONS: Record<AssetClass, string[]> = {
-  commodity: ['XAUUSD','XAGUSD','USOIL','UKOIL','NGAS'],
-  forex:     ['EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD'],
-  crypto:    ['BTCUSD','ETHUSD','XRPUSD','SOLUSD'],
-  index:     ['US30','US500','NAS100','GER40','UK100'],
-  stock:     ['AAPL','TSLA','AMZN','NVDA','MSFT'],
+function NewPositionToast({ pos, onLock, onDismiss }: {
+  pos: Mt5Position
+  onLock: (pos: Mt5Position) => void
+  onDismiss: () => void
+}) {
+  return (
+    <div style={{
+      position: 'fixed', top: 20, right: 20, zIndex: 1000,
+      background: '#1e293b', border: '1px solid #3b82f6',
+      borderRadius: 12, padding: '16px 20px', minWidth: 300,
+      boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+      display: 'flex', flexDirection: 'column', gap: 12,
+      animation: 'slideIn 0.2s ease',
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Zap size={16} color="#f59e0b" />
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#f59e0b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            New Position Detected
+          </span>
+        </div>
+        <button onClick={onDismiss} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 2 }}>
+          <X size={14} />
+        </button>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ fontSize: 22, fontWeight: 800 }}>{pos.symbol}</span>
+        <span style={{
+          padding: '2px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
+          background: pos.direction === 'BUY' ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)',
+          color: pos.direction === 'BUY' ? '#22c55e' : '#ef4444',
+        }}>{pos.direction}</span>
+        <span style={{ fontSize: 13, color: '#64748b' }}>@ {pos.entryPrice}</span>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button onClick={onDismiss} style={{
+          flex: 1, padding: '9px', borderRadius: 8, border: '1px solid #334155',
+          background: 'transparent', color: '#94a3b8', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+        }}>
+          Dismiss
+        </button>
+        <button onClick={() => onLock(pos)} style={{
+          flex: 1, padding: '9px', borderRadius: 8, border: 'none',
+          background: '#3b82f6', color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+        }}>
+          <Lock size={13} style={{ marginRight: 6, verticalAlign: 'middle' }} />
+          Lock it
+        </button>
+      </div>
+    </div>
+  )
 }
 
-function emptyForm() {
-  return {
-    symbol: '', assetClass: 'commodity' as AssetClass,
-    direction: 'BUY' as Direction,
-    entryPrice: '', stopLoss: '', takeProfit: '', lotSize: '',
-    notes: '', scheduledUnlockAt: '',
-  }
-}
+// ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function TradePage() {
-  const [form, setForm] = useState(emptyForm())
   const [activeTrade, setActiveTrade] = useState<Trade | null>(null)
   const [loading, setLoading] = useState(true)
-  const [locking, setLocking] = useState(false)
+
+  // Fetched position state (auto-fill source)
+  const [position, setPosition] = useState<Mt5Position | null>(null)
   const [fetching, setFetching] = useState(false)
-  const [positions, setPositions] = useState<Mt5Position[]>([])
   const [fetchError, setFetchError] = useState('')
+  const [multiPositions, setMultiPositions] = useState<Mt5Position[]>([])
+
+  // The only user-editable fields
+  const [notes, setNotes] = useState('')
+  const [scheduledUnlockAt, setScheduledUnlockAt] = useState('')
+
+  // Validation / lock state
+  const [noSlWarning, setNoSlWarning] = useState(false)
+  const [noTpWarning, setNoTpWarning] = useState(false)
+  const [locking, setLocking] = useState(false)
   const [error, setError] = useState('')
+
+  // Auto-detect toast
+  const [detectedPos, setDetectedPos] = useState<Mt5Position | null>(null)
 
   useEffect(() => {
     loadActiveTrade()
-    const off = window.api.onLockReleased(() => loadActiveTrade())
-    return off
+    // Start the auto-detection poller
+    window.api.mt5PollStart()
+    // Listen for new positions
+    const off = window.api.onNewPosition(pos => setDetectedPos(pos))
+    const offLock = window.api.onLockReleased(() => {
+      loadActiveTrade()
+      window.api.mt5PollStart()
+    })
+    return () => { off(); offLock(); window.api.mt5PollStop() }
   }, [])
 
   async function loadActiveTrade() {
@@ -47,53 +105,51 @@ export default function TradePage() {
   async function fetchFromMt5() {
     setFetching(true)
     setFetchError('')
-    setPositions([])
+    setMultiPositions([])
+    setPosition(null)
     const result = await window.api.mt5FetchPositions()
     setFetching(false)
-    if ('error' in result) {
-      setFetchError(result.error)
-      return
-    }
-    if (result.length === 0) {
-      setFetchError('No open positions found in MT5.')
-      return
-    }
-    setPositions(result)
-    // Auto-select if only one position
-    if (result.length === 1) applyPosition(result[0])
+    if ('error' in result) { setFetchError(result.error); return }
+    if (result.length === 0) { setFetchError('No open positions found in MT5.'); return }
+    if (result.length === 1) { applyPosition(result[0]); return }
+    setMultiPositions(result)
   }
 
-  function applyPosition(p: Mt5Position) {
-    setForm(f => ({
-      ...f,
-      symbol: p.symbol,
-      assetClass: p.assetClass,
-      direction: p.direction,
-      entryPrice: String(p.entryPrice),
-      stopLoss: String(p.stopLoss),
-      takeProfit: String(p.takeProfit),
-      lotSize: String(p.lotSize),
-    }))
-    setPositions([])
+  function applyPosition(pos: Mt5Position) {
+    setPosition(pos)
+    setMultiPositions([])
+    setFetchError('')
+    // Validate SL/TP
+    setNoSlWarning(pos.stopLoss === 0)
+    setNoTpWarning(pos.takeProfit === 0)
   }
 
-  async function handleLock() {
+  const rr = position
+    ? riskReward(position.entryPrice, position.stopLoss, position.takeProfit)
+    : null
+
+  async function handleLock(overridePos?: Mt5Position) {
+    const src = overridePos ?? position
+    if (!src) { setError('Fetch a position from MT5 first.'); return }
+
+    // Hard block: no SL
+    if (src.stopLoss === 0) {
+      setNoSlWarning(true)
+      setError('Set a Stop Loss in MT5 before locking. Your account is unprotected without one.')
+      return
+    }
+
     setError('')
-    const { symbol, entryPrice, stopLoss, takeProfit, lotSize, scheduledUnlockAt } = form
-    if (!symbol || !entryPrice || !stopLoss || !takeProfit || !lotSize) {
-      setError('Fill in all required fields.')
-      return
-    }
     const trade: Trade = {
       id: generateId(),
-      symbol: symbol.toUpperCase(),
-      assetClass: form.assetClass,
-      direction: form.direction,
-      entryPrice: Number(entryPrice),
-      stopLoss: Number(stopLoss),
-      takeProfit: Number(takeProfit),
-      lotSize: Number(lotSize),
-      notes: form.notes,
+      symbol: src.symbol,
+      assetClass: src.assetClass,
+      direction: src.direction,
+      entryPrice: src.entryPrice,
+      stopLoss: src.stopLoss,
+      takeProfit: src.takeProfit,
+      lotSize: src.lotSize,
+      notes,
       status: 'active',
       createdAt: Date.now(),
       lockedAt: Date.now(),
@@ -104,20 +160,29 @@ export default function TradePage() {
     await window.api.saveTrade(trade)
     await window.api.lockStart(trade.id, trade.unlockScheduledAt)
     setLocking(false)
-    setForm(emptyForm())
+    setPosition(null)
+    setNotes('')
+    setScheduledUnlockAt('')
     loadActiveTrade()
   }
 
-  const rr = form.entryPrice && form.stopLoss && form.takeProfit
-    ? riskReward(Number(form.entryPrice), Number(form.stopLoss), Number(form.takeProfit))
-    : null
-
   if (loading) return <div className="page-title">Loading...</div>
 
-  if (activeTrade) {
-    return (
-      <div>
-        <h1 className="page-title">Active Trade</h1>
+  return (
+    <div>
+      {/* Auto-detect toast */}
+      {detectedPos && (
+        <NewPositionToast
+          pos={detectedPos}
+          onLock={pos => { setDetectedPos(null); handleLock(pos) }}
+          onDismiss={() => setDetectedPos(null)}
+        />
+      )}
+
+      <h1 className="page-title">Trade</h1>
+
+      {activeTrade ? (
+        // ── Active trade summary (locked) ──────────────────────────────────
         <div className="card" style={{ borderColor: '#3b82f6' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -128,11 +193,11 @@ export default function TradePage() {
             <Lock size={26} color="#3b82f6" />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12, marginBottom: 16 }}>
-            <Stat label="Entry" value={activeTrade.entryPrice} />
-            <Stat label="Stop Loss" value={activeTrade.stopLoss} color="#ef4444" />
+            <Stat label="Entry"       value={activeTrade.entryPrice} />
+            <Stat label="Stop Loss"   value={activeTrade.stopLoss}   color="#ef4444" />
             <Stat label="Take Profit" value={activeTrade.takeProfit} color="#22c55e" />
-            <Stat label="Lot Size" value={activeTrade.lotSize} />
-            <Stat label="R:R" value={`1:${riskReward(activeTrade.entryPrice, activeTrade.stopLoss, activeTrade.takeProfit)}`} color="#f59e0b" />
+            <Stat label="Lot Size"    value={activeTrade.lotSize} />
+            <Stat label="R:R"         value={`1:${riskReward(activeTrade.entryPrice, activeTrade.stopLoss, activeTrade.takeProfit)}`} color="#f59e0b" />
           </div>
           {activeTrade.notes && (
             <div style={{ background:'rgba(59,130,246,0.08)', borderRadius:8, padding:'12px 14px', color:'#94a3b8', fontSize:13 }}>
@@ -143,150 +208,137 @@ export default function TradePage() {
             🔒 MT5 is suspended. The overlay is running. Trust your plan.
           </p>
         </div>
-      </div>
-    )
-  }
-
-  return (
-    <div>
-      <h1 className="page-title">New Trade</h1>
-
-      {/* MT5 Import */}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom: positions.length ? 16 : 0 }}>
-          <div>
-            <div style={{ fontWeight:700, marginBottom:3 }}>Import from MT5</div>
-            <div style={{ fontSize:12, color:'var(--text-muted)' }}>Reads your open position automatically — no manual typing</div>
-          </div>
-          <button className="btn btn-primary" onClick={fetchFromMt5} disabled={fetching} style={{ gap:8 }}>
-            {fetching ? <RefreshCw size={15} style={{ animation:'spin 1s linear infinite' }} /> : <Download size={15} />}
-            {fetching ? 'Connecting...' : 'Fetch from MT5'}
-          </button>
-        </div>
-
-        {fetchError && (
-          <div style={{ display:'flex', gap:8, alignItems:'flex-start', background:'var(--danger-bg)', border:'1px solid var(--danger)', borderRadius:8, padding:'10px 14px', color:'var(--danger)', fontSize:13, marginTop:12 }}>
-            <AlertCircle size={15} style={{ marginTop:1, flexShrink:0 }} />
-            {fetchError}
-          </div>
-        )}
-
-        {positions.length > 1 && (
-          <div style={{ marginTop:12 }}>
-            <div style={{ fontSize:12, color:'var(--text-muted)', marginBottom:8, fontWeight:600, textTransform:'uppercase' }}>
-              {positions.length} open positions — select one:
-            </div>
-            {positions.map(p => (
-              <button key={p.ticket} onClick={() => applyPosition(p)} style={{
-                display:'flex', justifyContent:'space-between', alignItems:'center',
-                width:'100%', background:'var(--bg-input)', border:'1px solid var(--border)',
-                borderRadius:8, padding:'10px 14px', marginBottom:6, cursor:'pointer',
-                color:'var(--text-primary)', fontSize:13,
-              }}>
-                <span style={{ fontWeight:700 }}>{p.symbol}</span>
-                <span style={{ color: p.direction==='BUY' ? '#22c55e' : '#ef4444', fontWeight:700 }}>{p.direction}</span>
-                <span style={{ color:'var(--text-muted)' }}>@ {p.entryPrice}</span>
-                <span style={{ color: p.profit >= 0 ? '#22c55e' : '#ef4444' }}>
-                  {p.profit >= 0 ? '+' : ''}{p.profit.toFixed(2)}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {error && (
-        <div style={{ background:'var(--danger-bg)', border:'1px solid var(--danger)', borderRadius:8, padding:'10px 14px', marginBottom:16, color:'var(--danger)', fontSize:13 }}>
-          {error}
-        </div>
-      )}
-
-      <div className="card">
-        <div className="form-grid">
-          <div className="form-group">
-            <label>Asset Class *</label>
-            <select value={form.assetClass} onChange={e => setForm(f => ({ ...f, assetClass: e.target.value as AssetClass, symbol:'' }))}>
-              {ASSET_CLASSES.map(a => <option key={a} value={a}>{a.charAt(0).toUpperCase()+a.slice(1)}</option>)}
-            </select>
-          </div>
-
-          <div className="form-group">
-            <label>Symbol *</label>
-            <input list="sym-list" placeholder={`e.g. ${SYMBOL_SUGGESTIONS[form.assetClass][0]}`}
-              value={form.symbol} onChange={e => setForm(f => ({ ...f, symbol: e.target.value }))} />
-            <datalist id="sym-list">
-              {SYMBOL_SUGGESTIONS[form.assetClass].map(s => <option key={s} value={s} />)}
-            </datalist>
-          </div>
-
-          <div className="form-group">
-            <label>Direction *</label>
-            <div style={{ display:'flex', gap:8 }}>
-              {(['BUY','SELL'] as Direction[]).map(d => (
-                <button key={d} onClick={() => setForm(f => ({ ...f, direction:d }))} style={{
-                  flex:1, padding:'10px', borderRadius:8, border:'none', fontWeight:700, fontSize:14, cursor:'pointer',
-                  background: form.direction===d ? (d==='BUY' ? '#22c55e' : '#ef4444') : 'var(--bg-input)',
-                  color: form.direction===d ? 'white' : 'var(--text-secondary)',
-                }}>
-                  {d}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label>Lot Size *</label>
-            <input type="number" step="any" placeholder="0.01" value={form.lotSize}
-              onChange={e => setForm(f => ({ ...f, lotSize: e.target.value }))} />
-          </div>
-
-          <div className="form-group">
-            <label>Entry Price *</label>
-            <input type="number" step="any" placeholder="0.00000" value={form.entryPrice}
-              onChange={e => setForm(f => ({ ...f, entryPrice: e.target.value }))} />
-          </div>
-
-          <div className="form-group">
-            <label>Stop Loss *</label>
-            <input type="number" step="any" placeholder="0.00000" value={form.stopLoss}
-              onChange={e => setForm(f => ({ ...f, stopLoss: e.target.value }))} />
-          </div>
-
-          <div className="form-group">
-            <label>Take Profit *</label>
-            <input type="number" step="any" placeholder="0.00000" value={form.takeProfit}
-              onChange={e => setForm(f => ({ ...f, takeProfit: e.target.value }))} />
-          </div>
-
-          {rr !== null && (
-            <div className="form-group" style={{ justifyContent:'flex-end' }}>
-              <label>Risk : Reward</label>
-              <div style={{ background:'rgba(245,158,11,0.1)', borderRadius:8, padding:'10px 14px', color:'#f59e0b', fontWeight:800, fontSize:18 }}>
-                1 : {rr}
+      ) : (
+        // ── New trade setup ────────────────────────────────────────────────
+        <>
+          {/* Step 1 — fetch position */}
+          <div className="card">
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+              <div>
+                <div style={{ fontWeight:700, marginBottom:3 }}>Import from MT5</div>
+                <div style={{ fontSize:12, color:'var(--text-muted)' }}>
+                  Reads your open position — symbol, direction, entry, SL, TP, lot size
+                </div>
               </div>
+              <button className="btn btn-primary" onClick={fetchFromMt5} disabled={fetching}>
+                {fetching
+                  ? <><RefreshCw size={14} style={{ animation:'spin 1s linear infinite' }} /> Connecting...</>
+                  : <><Download size={14} /> Fetch from MT5</>}
+              </button>
+            </div>
+
+            {fetchError && (
+              <div style={{ display:'flex', gap:8, alignItems:'flex-start', background:'var(--danger-bg)', border:'1px solid var(--danger)', borderRadius:8, padding:'10px 14px', color:'var(--danger)', fontSize:13, marginTop:14 }}>
+                <AlertCircle size={14} style={{ marginTop:1, flexShrink:0 }} />
+                {fetchError}
+              </div>
+            )}
+
+            {multiPositions.length > 0 && (
+              <div style={{ marginTop:14 }}>
+                <div style={{ fontSize:11, color:'var(--text-muted)', marginBottom:8, fontWeight:700, textTransform:'uppercase' }}>
+                  {multiPositions.length} open positions — pick one:
+                </div>
+                {multiPositions.map(p => (
+                  <button key={p.ticket} onClick={() => applyPosition(p)} style={{
+                    display:'flex', justifyContent:'space-between', alignItems:'center',
+                    width:'100%', background:'var(--bg-input)', border:'1px solid var(--border)',
+                    borderRadius:8, padding:'10px 14px', marginBottom:6, cursor:'pointer', color:'var(--text-primary)', fontSize:13,
+                  }}>
+                    <span style={{ fontWeight:800 }}>{p.symbol}</span>
+                    <span style={{ color: p.direction==='BUY'?'#22c55e':'#ef4444', fontWeight:700 }}>{p.direction}</span>
+                    <span style={{ color:'var(--text-muted)' }}>@ {p.entryPrice}</span>
+                    <span style={{ color: p.profit>=0?'#22c55e':'#ef4444', fontWeight:700 }}>
+                      {p.profit>=0?'+':''}{p.profit.toFixed(2)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Step 2 — position preview (read-only) */}
+          {position && (
+            <div className="card" style={{ borderColor: position.direction==='BUY'?'rgba(34,197,94,0.3)':'rgba(239,68,68,0.3)' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:16 }}>
+                <span style={{ fontSize:22, fontWeight:800 }}>{position.symbol}</span>
+                <span className={`badge badge-${position.direction.toLowerCase()}`}>{position.direction}</span>
+                <span style={{ fontSize:12, color:'var(--text-muted)', marginLeft:'auto' }}>
+                  Auto-filled from MT5 · <button onClick={fetchFromMt5} style={{ background:'none',border:'none',color:'var(--accent)',cursor:'pointer',fontSize:12,padding:0 }}>Refresh</button>
+                </span>
+              </div>
+
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:10, marginBottom:14 }}>
+                <ReadOnlyStat label="Entry"       value={position.entryPrice} />
+                <ReadOnlyStat label="Stop Loss"   value={position.stopLoss}   color={position.stopLoss===0?'#ef4444':undefined} />
+                <ReadOnlyStat label="Take Profit" value={position.takeProfit} color={position.takeProfit===0?'#64748b':undefined} />
+                <ReadOnlyStat label="Lot Size"    value={position.lotSize} />
+                <ReadOnlyStat label="Live P&L"    value={`${position.profit>=0?'+':''}${position.profit.toFixed(2)}`} color={position.profit>=0?'#22c55e':'#ef4444'} />
+                {rr && <ReadOnlyStat label="R:R" value={`1:${rr}`} color="#f59e0b" />}
+              </div>
+
+              {/* SL warning — hard block */}
+              {noSlWarning && (
+                <div style={{ display:'flex', gap:8, alignItems:'flex-start', background:'rgba(239,68,68,0.1)', border:'1px solid rgba(239,68,68,0.4)', borderRadius:8, padding:'10px 14px', color:'#ef4444', fontSize:13, marginBottom:12 }}>
+                  <AlertTriangle size={14} style={{ marginTop:1, flexShrink:0 }} />
+                  <span><strong>No Stop Loss set.</strong> Set one in MT5 before locking — your account is unprotected.</span>
+                </div>
+              )}
+
+              {/* TP warning — soft */}
+              {noTpWarning && !noSlWarning && (
+                <div style={{ display:'flex', gap:8, alignItems:'flex-start', background:'rgba(245,158,11,0.1)', border:'1px solid rgba(245,158,11,0.3)', borderRadius:8, padding:'10px 14px', color:'#f59e0b', fontSize:13, marginBottom:12 }}>
+                  <AlertTriangle size={14} style={{ marginTop:1, flexShrink:0 }} />
+                  <span>No Take Profit set. You can still lock, but make sure you have a plan.</span>
+                </div>
+              )}
             </div>
           )}
 
-          <div className="form-group full-width">
-            <label>Auto-unlock at (optional)</label>
-            <input type="datetime-local" value={form.scheduledUnlockAt}
-              onChange={e => setForm(f => ({ ...f, scheduledUnlockAt: e.target.value }))} />
-            <span style={{ fontSize:11, color:'var(--text-muted)' }}>Leave blank for manual unlock only.</span>
-          </div>
+          {/* Step 3 — user inputs */}
+          {position && !noSlWarning && (
+            <div className="card">
+              {error && (
+                <div style={{ background:'var(--danger-bg)', border:'1px solid var(--danger)', borderRadius:8, padding:'10px 14px', marginBottom:16, color:'var(--danger)', fontSize:13 }}>
+                  {error}
+                </div>
+              )}
 
-          <div className="form-group full-width">
-            <label>Trade plan / notes</label>
-            <textarea placeholder="Why are you in this trade? What's the setup?" value={form.notes}
-              onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} />
-          </div>
-        </div>
+              <div className="form-grid">
+                <div className="form-group full-width">
+                  <label>Auto-unlock at (optional)</label>
+                  <input type="datetime-local" value={scheduledUnlockAt} onChange={e => setScheduledUnlockAt(e.target.value)} />
+                  <span style={{ fontSize:11, color:'var(--text-muted)' }}>Leave blank for manual unlock only.</span>
+                </div>
+                <div className="form-group full-width">
+                  <label>Trade plan / notes</label>
+                  <textarea placeholder="Why are you in this trade? What's the setup? Where do you expect price to go?"
+                    value={notes} onChange={e => setNotes(e.target.value)} />
+                </div>
+              </div>
 
-        <button className="btn btn-primary" onClick={handleLock} disabled={locking}
-          style={{ width:'100%', justifyContent:'center', padding:'14px', marginTop:20, fontSize:15 }}>
-          <Lock size={18} />
-          {locking ? 'Activating...' : 'Activate Lock Mode'}
-        </button>
-      </div>
+              <button className="btn btn-primary" onClick={() => handleLock()} disabled={locking}
+                style={{ width:'100%', justifyContent:'center', padding:'14px', marginTop:20, fontSize:15 }}>
+                <Lock size={18} />
+                {locking ? 'Activating...' : 'Activate Lock Mode'}
+              </button>
+            </div>
+          )}
+
+          {/* CTA if no position fetched yet */}
+          {!position && !fetchError && multiPositions.length === 0 && (
+            <div style={{ textAlign:'center', color:'var(--text-muted)', fontSize:14, padding:'40px 0' }}>
+              Click <strong style={{ color:'var(--text-secondary)' }}>Fetch from MT5</strong> to import your open position,<br />
+              or the app will notify you automatically when a new trade is placed.
+            </div>
+          )}
+        </>
+      )}
+
+      <style>{`
+        @keyframes slideIn { from { opacity:0; transform:translateY(-10px) } to { opacity:1; transform:translateY(0) } }
+        @keyframes spin    { to   { transform: rotate(360deg) } }
+      `}</style>
     </div>
   )
 }
@@ -296,6 +348,15 @@ function Stat({ label, value, color }: { label: string; value: string | number; 
     <div style={{ background:'var(--bg-primary)', borderRadius:8, padding:'12px 14px' }}>
       <div style={{ fontSize:11, color:'var(--text-muted)', fontWeight:600, textTransform:'uppercase', letterSpacing:'0.05em', marginBottom:4 }}>{label}</div>
       <div style={{ fontSize:18, fontWeight:700, color: color ?? 'var(--text-primary)' }}>{value}</div>
+    </div>
+  )
+}
+
+function ReadOnlyStat({ label, value, color }: { label: string; value: string | number; color?: string }) {
+  return (
+    <div style={{ background:'var(--bg-primary)', borderRadius:8, padding:'10px 12px', border:'1px solid var(--border)' }}>
+      <div style={{ fontSize:10, color:'var(--text-muted)', fontWeight:600, textTransform:'uppercase', letterSpacing:'0.05em', marginBottom:3 }}>{label}</div>
+      <div style={{ fontSize:16, fontWeight:700, color: color ?? 'var(--text-primary)' }}>{value}</div>
     </div>
   )
 }

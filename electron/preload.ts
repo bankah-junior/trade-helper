@@ -2,43 +2,41 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from './types'
 
 contextBridge.exposeInMainWorld('api', {
-  // Lock
-  lockStart: (tradeId: string, scheduledUnlockAt: number | null) =>
-    ipcRenderer.invoke(IPC.LOCK_START, tradeId, scheduledUnlockAt),
-  lockRelease: (tradeId: string, reason: string, note: string) =>
-    ipcRenderer.invoke(IPC.LOCK_RELEASE, tradeId, reason, note),
-  lockStatus: () =>
-    ipcRenderer.invoke(IPC.LOCK_STATUS),
+  lockStart:   (tradeId: string, scheduledUnlockAt: number | null) => ipcRenderer.invoke(IPC.LOCK_START, tradeId, scheduledUnlockAt),
+  lockRelease: (tradeId: string, reason: string, note: string)     => ipcRenderer.invoke(IPC.LOCK_RELEASE, tradeId, reason, note),
+  lockStatus:  ()                                                   => ipcRenderer.invoke(IPC.LOCK_STATUS),
 
-  // Trades
-  saveTrade: (trade: unknown) => ipcRenderer.invoke(IPC.TRADE_SAVE, trade),
-  getActiveTrade: () => ipcRenderer.invoke(IPC.TRADE_GET_ACTIVE),
-  getAllTrades: () => ipcRenderer.invoke(IPC.TRADE_GET_ALL),
-  updateTrade: (id: string, patch: unknown) => ipcRenderer.invoke(IPC.TRADE_UPDATE, id, patch),
+  saveTrade:      (trade: unknown)                    => ipcRenderer.invoke(IPC.TRADE_SAVE, trade),
+  getActiveTrade: ()                                  => ipcRenderer.invoke(IPC.TRADE_GET_ACTIVE),
+  getAllTrades:    ()                                  => ipcRenderer.invoke(IPC.TRADE_GET_ALL),
+  updateTrade:    (id: string, patch: unknown)        => ipcRenderer.invoke(IPC.TRADE_UPDATE, id, patch),
 
-  // Journal
-  saveJournal: (entry: unknown) => ipcRenderer.invoke(IPC.JOURNAL_SAVE, entry),
-  getAllJournal: () => ipcRenderer.invoke(IPC.JOURNAL_GET_ALL),
+  saveJournal:  (entry: unknown) => ipcRenderer.invoke(IPC.JOURNAL_SAVE, entry),
+  getAllJournal: ()               => ipcRenderer.invoke(IPC.JOURNAL_GET_ALL),
 
-  // Settings
-  getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
-  setSettings: (s: unknown) => ipcRenderer.invoke(IPC.SETTINGS_SET, s),
+  getSettings: ()               => ipcRenderer.invoke(IPC.SETTINGS_GET),
+  setSettings: (s: unknown)     => ipcRenderer.invoke(IPC.SETTINGS_SET, s),
 
-  // MT5 Python bridge
-  mt5FetchPositions: () => ipcRenderer.invoke(IPC.MT5_FETCH_POSITIONS),
+  mt5FetchPositions: ()                   => ipcRenderer.invoke(IPC.MT5_FETCH_POSITIONS),
+  mt5FetchTick:      (symbol: string)     => ipcRenderer.invoke(IPC.MT5_FETCH_TICK, symbol),
+  mt5PollStart:      ()                   => ipcRenderer.invoke(IPC.MT5_POLL_START),
+  mt5PollStop:       ()                   => ipcRenderer.invoke(IPC.MT5_POLL_STOP),
 
-  // Process
   suspendMt5: () => ipcRenderer.invoke(IPC.PROCESS_SUSPEND),
-  resumeMt5: () => ipcRenderer.invoke(IPC.PROCESS_RESUME),
-  mt5Status: () => ipcRenderer.invoke(IPC.PROCESS_STATUS),
+  resumeMt5:  () => ipcRenderer.invoke(IPC.PROCESS_RESUME),
+  mt5Status:  () => ipcRenderer.invoke(IPC.PROCESS_STATUS),
 
-  // Events main → renderer
+  // main → renderer events
   onLockReleased: (cb: () => void) => {
     ipcRenderer.on('lock:released', cb)
     return () => ipcRenderer.removeListener('lock:released', cb)
   },
-  onCountdownTick: (cb: (secondsLeft: number) => void) => {
+  onCountdownTick: (cb: (s: number) => void) => {
     ipcRenderer.on('lock:countdown-tick', (_e, s) => cb(s))
     return () => ipcRenderer.removeAllListeners('lock:countdown-tick')
+  },
+  onNewPosition: (cb: (pos: unknown) => void) => {
+    ipcRenderer.on(IPC.NEW_POSITION_DETECTED, (_e, pos) => cb(pos))
+    return () => ipcRenderer.removeAllListeners(IPC.NEW_POSITION_DETECTED)
   },
 })
