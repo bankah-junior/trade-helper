@@ -78,7 +78,7 @@ function createMainWindow() {
 
   // Hide to tray instead of quitting on close
   mainWindow.on('close', (e) => {
-    if (!app.isQuitting) {
+    if (!isQuitting) {
       e.preventDefault()
       mainWindow!.hide()
     }
@@ -126,8 +126,10 @@ export function destroyOverlayWindow() {
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 
+let isQuitting = false
+
 // Prevent the app from quitting when last window closes — it lives in the tray
-app.on('before-quit', () => { (app as typeof app & { isQuitting: boolean }).isQuitting = true })
+app.on('before-quit', () => { isQuitting = true })
 
 app.whenReady().then(() => {
   // Keep running in background — don't quit when dock/taskbar icon is clicked away
