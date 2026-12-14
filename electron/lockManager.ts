@@ -1,7 +1,7 @@
-import { BrowserWindow } from 'electron'
 import { killMt5, launchMt5, startMt5Blocker, stopMt5Blocker } from './processManager'
 import {
   createOverlayWindow, destroyOverlayWindow,
+  createWidgetWindow, destroyWidgetWindow,
   getMainWindow, broadcastToOverlays,
 } from './main'
 import { updateTrade, getSettings } from './db'
@@ -23,24 +23,19 @@ const state: LockState = {
   autoUnlockTimer: null,
 }
 
-export function getLockState() {
-  return { ...state }
-}
+export function getLockState() { return { ...state } }
 
 export async function activateLock(
   tradeId: string,
   scheduledUnlockAt: number | null
 ): Promise<{ success: boolean; message: string }> {
-  if (state.isLocked) {
-    return { success: false, message: 'Already locked.' }
-  }
+  if (state.isLocked) return { success: false, message: 'Already locked.' }
 
-  // ── Layer 1: Kill MT5 ─────────────────────────────────────────────────────
-  // Trade stays live — SL/TP are server-side on the broker.
+  // Layer 1: Kill MT5
   const kill = await killMt5()
 
-  // Kill any configured distraction apps
-  const { blockedApps } = getSettings()
+  // Kill distraction apps
+  const { blockedApps, lockStyle, showWidget } = getSettings()
   if (blockedApps.length > 0) {
     const { exec } = await import('child_process')
     for (const name of blockedApps) {
@@ -56,15 +51,18 @@ export async function activateLock(
   state.lockedAt = Date.now()
   state.scheduledUnlockAt = scheduledUnlockAt
 
-  // Cover only the display MT5 was on
-  await createOverlayWindow()
+  // Show lock UI based on setting
+  if (lockStyle === 'fullscreen') {
+    await createOverlayWindow()
+    const main = getMainWindow()
+    if (main) main.hide()
+  } else {
+    // Widget mode — main window stays visible, widget floats on top
+    createWidgetWindow(showWidget)
+  }
 
-  // ── Layer 2: Start relaunch blocker ──────────────────────────────────────
-  // Kills MT5 the instant it reappears — from any source.
+  // Layer 2: Relaunch blocker
   startMt5Blocker()
-
-  const main = getMainWindow()
-  if (main) main.hide()
 
   if (scheduledUnlockAt) {
     const delay = scheduledUnlockAt - Date.now()
@@ -99,20 +97,14 @@ export async function releaseLock(
     brokeDisc,
   })
 
-  // Stop blocker FIRST so the relaunch isn't killed
   stopMt5Blocker()
-
   destroyOverlayWindow()
+  destroyWidgetWindow()
 
-  // Relaunch MT5 so the trader can check their position
   await launchMt5()
 
   const main = getMainWindow()
-  if (main) {
-    main.show()
-    main.focus()
-    main.webContents.send('lock:released')
-  }
+  if (main) { main.show(); main.focus(); main.webContents.send('lock:released') }
 
   state.isLocked = false
   state.tradeId = null
@@ -122,19 +114,15 @@ export async function releaseLock(
   return { success: true }
 }
 
-export async function runUnlockCountdown(
-  seconds: number,
-  win: BrowserWindow
-): Promise<boolean> {
+export async function runUnlockCountdown(seconds: number): Promise<void> {
+  // Countdown runs in main process — no dependency on any window
+  // Ticks are broadcast to whatever UI is showing (overlay or widget)
   return new Promise((resolve) => {
     let remaining = seconds
     const interval = setInterval(() => {
       remaining--
       broadcastToOverlays('lock:countdown-tick', remaining)
-      if (remaining <= 0) {
-        clearInterval(interval)
-        resolve(true)
-      }
+      if (remaining <= 0) { clearInterval(interval); resolve() }
     }, 1000)
   })
 }

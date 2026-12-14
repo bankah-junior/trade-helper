@@ -40,7 +40,9 @@ export interface AppSettings {
   theme: 'system' | 'dark' | 'light'
   motivationalQuotes: boolean
   pythonPath: string
-  blockedApps: string[]  // process names killed when lock activates e.g. ["chrome.exe","Discord.exe"]
+  blockedApps: string[]
+  lockStyle: 'widget' | 'fullscreen'   // widget = floating panel, fullscreen = overlay
+  showWidget: boolean                   // whether the widget is visible (default true)
 }
 
 export interface Mt5Position {
@@ -105,5 +107,9 @@ export const IPC = {
 
   // main → renderer push events
   NEW_POSITION_DETECTED: 'mt5:new-position',
-  POSITION_AUTO_CLOSED:  'mt5:auto-closed',  // SL/TP hit detected by poller
+  POSITION_AUTO_CLOSED:  'mt5:auto-closed',
+
+  // Widget
+  WIDGET_SHOW: 'widget:show',
+  WIDGET_HIDE: 'widget:hide',
 } as const

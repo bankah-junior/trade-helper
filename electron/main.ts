@@ -2,28 +2,31 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, screen } from 'electron'
 import path from 'path'
 import { setupIpcHandlers } from './ipc'
 import { getMt5DisplayBounds } from './processManager'
+
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
 let mainWindow:    BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
-let timerWindow:   BrowserWindow | null = null
+let widgetWindow:  BrowserWindow | null = null   // floating lock widget
+let timerWindow:   BrowserWindow | null = null   // management countdown
 let tray:          Tray | null = null
 let isQuitting     = false
 
 // The display ID the overlay is currently covering
 let overlayDisplayId: number | null = null
-
 // MT5 display-follow watcher
 let mt5WatchTimer: ReturnType<typeof setInterval> | null = null
 
 export function getMainWindow()    { return mainWindow }
-export function getTimerWindow()   { return timerWindow }
 export function getOverlayWindow() { return overlayWindow }
+export function getWidgetWindow()  { return widgetWindow }
+export function getTimerWindow()   { return timerWindow }
 
 export function broadcastToOverlays(channel: string, ...args: unknown[]) {
-  if (overlayWindow && !overlayWindow.isDestroyed()) {
+  if (overlayWindow && !overlayWindow.isDestroyed())
     overlayWindow.webContents.send(channel, ...args)
-  }
+  if (widgetWindow && !widgetWindow.isDestroyed())
+    widgetWindow.webContents.send(channel, ...args)
 }
 
 // ── Tray ──────────────────────────────────────────────────────────────────────
@@ -34,11 +37,8 @@ function createTray() {
     : path.join(__dirname, '../build/icon.png')
 
   let icon: Electron.NativeImage
-  try {
-    icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
-  } catch {
-    icon = nativeImage.createEmpty()
-  }
+  try { icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 }) }
+  catch { icon = nativeImage.createEmpty() }
 
   tray = new Tray(icon)
   tray.setToolTip('Trade Helper — monitoring MT5')
@@ -52,8 +52,7 @@ function createTray() {
 
 function showMainWindow() {
   if (!mainWindow) { createMainWindow(); return }
-  mainWindow.show()
-  mainWindow.focus()
+  mainWindow.show(); mainWindow.focus()
 }
 
 // ── Main window ───────────────────────────────────────────────────────────────
@@ -61,11 +60,7 @@ function showMainWindow() {
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1100, height: 750, minWidth: 800, minHeight: 600,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#0f172a',
     show: false,
@@ -83,14 +78,12 @@ function createMainWindow() {
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
-// ── Overlay — covers only the display MT5 is on ───────────────────────────────
+// ── Fullscreen overlay ────────────────────────────────────────────────────────
 
-function buildOverlayUrl(): string {
-  // The ?w=overlay param lets us set data-window BEFORE React mounts,
-  // eliminating the flash of unstyled content on secondary displays
+function buildUrl(hash: string): string {
   return isDev
-    ? 'http://localhost:5173/#/overlay?w=overlay'
-    : `file://${path.join(__dirname, '../dist/index.html')}#/overlay?w=overlay`
+    ? `http://localhost:5173/${hash}`
+    : `file://${path.join(__dirname, '../dist/index.html')}${hash}`
 }
 
 function getDisplayForPoint(x: number, y: number): Electron.Display {
@@ -98,66 +91,40 @@ function getDisplayForPoint(x: number, y: number): Electron.Display {
 }
 
 function spawnOverlayOnDisplay(display: Electron.Display) {
-  // Destroy any existing overlay first
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.removeAllListeners('close')
     overlayWindow.close()
     overlayWindow = null
   }
-
   overlayDisplayId = display.id
 
   overlayWindow = new BrowserWindow({
-    x:      display.bounds.x,
-    y:      display.bounds.y,
-    width:  display.bounds.width,
-    height: display.bounds.height,
+    x: display.bounds.x, y: display.bounds.y,
+    width: display.bounds.width, height: display.bounds.height,
     fullscreen: process.platform !== 'linux',
-    alwaysOnTop: true,
-    frame: false,
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    focusable: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    alwaysOnTop: true, frame: false,
+    skipTaskbar: true, resizable: false, movable: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
     backgroundColor: '#080d1a',
   })
-
   if (process.platform === 'linux') overlayWindow.setBounds(display.bounds)
-
   overlayWindow.setAlwaysOnTop(true, 'screen-saver')
-  overlayWindow.loadURL(buildOverlayUrl())
+  overlayWindow.loadURL(buildUrl('#/overlay?w=overlay'))
   overlayWindow.on('close', (e) => e.preventDefault())
   overlayWindow.on('closed', () => { overlayWindow = null; overlayDisplayId = null })
 }
 
 export async function createOverlayWindow() {
-  // Try to detect which display MT5 is on
   const mt5Bounds = await getMt5DisplayBounds()
-
-  let targetDisplay: Electron.Display
-
-  if (mt5Bounds) {
-    // MT5 window found — cover the display it's on
-    targetDisplay = getDisplayForPoint(mt5Bounds.x, mt5Bounds.y)
-  } else {
-    // MT5 not found or non-Windows — fall back to primary display
-    targetDisplay = screen.getPrimaryDisplay()
-  }
-
-  spawnOverlayOnDisplay(targetDisplay)
-
-  // Start watching in case MT5 is dragged to another screen
+  const target = mt5Bounds
+    ? getDisplayForPoint(mt5Bounds.x, mt5Bounds.y)
+    : screen.getPrimaryDisplay()
+  spawnOverlayOnDisplay(target)
   startMt5DisplayWatch()
 }
 
 export function destroyOverlayWindow() {
   stopMt5DisplayWatch()
-
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.removeAllListeners('close')
     overlayWindow.close()
@@ -166,32 +133,72 @@ export function destroyOverlayWindow() {
   overlayDisplayId = null
 }
 
-// ── MT5 display watcher ───────────────────────────────────────────────────────
-// Checks every second if MT5 moved to a different display.
-// If it did, the overlay follows it — covering the new display, freeing the old one.
-
-export function startMt5DisplayWatch() {
+function startMt5DisplayWatch() {
   if (mt5WatchTimer) return
   mt5WatchTimer = setInterval(async () => {
     if (!overlayWindow || overlayWindow.isDestroyed()) return
-
-    const mt5Bounds = await getMt5DisplayBounds()
-    if (!mt5Bounds) return
-
-    const currentDisplay = getDisplayForPoint(mt5Bounds.x, mt5Bounds.y)
-
-    // If MT5 is now on a different display, move the overlay there
-    if (currentDisplay.id !== overlayDisplayId) {
-      spawnOverlayOnDisplay(currentDisplay)
-    }
+    const bounds = await getMt5DisplayBounds()
+    if (!bounds) return
+    const display = getDisplayForPoint(bounds.x, bounds.y)
+    if (display.id !== overlayDisplayId) spawnOverlayOnDisplay(display)
   }, 1000)
 }
 
-export function stopMt5DisplayWatch() {
+function stopMt5DisplayWatch() {
   if (mt5WatchTimer) { clearInterval(mt5WatchTimer); mt5WatchTimer = null }
 }
 
-// ── Timer window (management countdown widget) ────────────────────────────────
+// ── Lock widget ───────────────────────────────────────────────────────────────
+// Small floating always-on-top panel. Default lock mode — less intrusive
+// than fullscreen since MT5 is already dead.
+
+export function createWidgetWindow(visible: boolean = true) {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.focus(); return
+  }
+
+  // Start top-right of primary display
+  const { width } = screen.getPrimaryDisplay().workAreaSize
+  const W = 280, H = 160
+
+  widgetWindow = new BrowserWindow({
+    width: W, height: H,
+    x: width - W - 16, y: 16,
+    alwaysOnTop: true,
+    frame: false,
+    resizable: false,
+    movable: true,          // draggable so it doesn't block the trader's work
+    skipTaskbar: true,
+    focusable: true,
+    transparent: false,
+    show: visible,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
+    backgroundColor: '#0a1020',
+  })
+
+  widgetWindow.setAlwaysOnTop(true, 'floating')
+  widgetWindow.loadURL(buildUrl('#/widget?w=widget'))
+  widgetWindow.on('close', (e) => e.preventDefault())
+  widgetWindow.on('closed', () => { widgetWindow = null })
+}
+
+export function destroyWidgetWindow() {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.removeAllListeners('close')
+    widgetWindow.close()
+    widgetWindow = null
+  }
+}
+
+export function showWidgetWindow() {
+  if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.show()
+}
+
+export function hideWidgetWindow() {
+  if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.hide()
+}
+
+// ── Timer window ──────────────────────────────────────────────────────────────
 
 export function createTimerWindow(symbol: string, action: string) {
   if (timerWindow) { timerWindow.focus(); return }
@@ -201,29 +208,14 @@ export function createTimerWindow(symbol: string, action: string) {
 
   timerWindow = new BrowserWindow({
     width: W, height: H,
-    x: width - W - 16,
-    y: height - H - 16,
-    alwaysOnTop: true,
-    frame: false,
-    resizable: false,
-    movable: false,
-    skipTaskbar: true,
-    focusable: false,
-    transparent: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    x: width - W - 16, y: height - H - 16,
+    alwaysOnTop: true, frame: false,
+    resizable: false, movable: false,
+    skipTaskbar: true, focusable: false, transparent: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
   })
-
   timerWindow.setAlwaysOnTop(true, 'screen-saver')
-
-  const url = isDev
-    ? `http://localhost:5173/#/timer?symbol=${encodeURIComponent(symbol)}&action=${encodeURIComponent(action)}`
-    : `file://${path.join(__dirname, '../dist/index.html')}#/timer?symbol=${encodeURIComponent(symbol)}&action=${encodeURIComponent(action)}`
-
-  timerWindow.loadURL(url)
+  timerWindow.loadURL(buildUrl(`#/timer?w=timer&symbol=${encodeURIComponent(symbol)}&action=${encodeURIComponent(action)}`))
   timerWindow.on('close', (e) => e.preventDefault())
   timerWindow.on('closed', () => { timerWindow = null })
 }
@@ -245,9 +237,7 @@ app.whenReady().then(() => {
   setupIpcHandlers()
   createMainWindow()
   createTray()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
-  })
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow() })
 })
 
 app.on('window-all-closed', () => { /* stay alive in tray */ })

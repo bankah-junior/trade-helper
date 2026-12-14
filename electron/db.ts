@@ -11,6 +11,8 @@ const DEFAULTS: AppSettings = {
   motivationalQuotes: true,
   pythonPath: 'python',
   blockedApps: [],
+  lockStyle: 'widget',
+  showWidget: true,
 }
 
 interface DbData {

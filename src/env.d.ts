@@ -32,6 +32,8 @@ declare global {
       resumeMt5(): Promise<{ success: boolean; message: string }>
       mt5Status(): Promise<boolean>
 
+      widgetShow(): Promise<{ success: boolean }>
+      widgetHide(): Promise<{ success: boolean }>
       quit(): Promise<void>
 
       onLockReleased(cb: () => void): () => void

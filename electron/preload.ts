@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('api', {
   resumeMt5:  () => ipcRenderer.invoke(IPC.PROCESS_RESUME),
   mt5Status:  () => ipcRenderer.invoke(IPC.PROCESS_STATUS),
 
+  widgetShow: () => ipcRenderer.invoke(IPC.WIDGET_SHOW),
+  widgetHide: () => ipcRenderer.invoke(IPC.WIDGET_HIDE),
+
   quit: () => ipcRenderer.invoke('app:quit'),
 
   // main → renderer events

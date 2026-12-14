@@ -10,6 +10,8 @@ const DEFAULT: AppSettings = {
   motivationalQuotes: true,
   pythonPath: 'python',
   blockedApps: [],
+  lockStyle: 'widget',
+  showWidget: true,
 }
 
 export default function SettingsPage() {
@@ -83,6 +85,57 @@ export default function SettingsPage() {
               How long MT5 stays unlocked for breakeven/trail/partial adjustments. Default 30s.
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* Lock style */}
+      <div className="card">
+        <h3 style={{ marginBottom: 8, fontWeight: 700 }}>Lock Mode Style</h3>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 16 }}>
+          <strong style={{ color: 'var(--text-secondary)' }}>Widget</strong> (default) — a small draggable panel. MT5 is killed so the fullscreen overlay isn't needed.<br />
+          <strong style={{ color: 'var(--text-secondary)' }}>Fullscreen</strong> — classic overlay covering the MT5 display.
+        </p>
+        <div className="form-grid">
+          <div className="form-group">
+            <label>Style</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {([
+                { value: 'widget',     label: '🪟 Widget' },
+                { value: 'fullscreen', label: '🔒 Fullscreen' },
+              ] as const).map(s => (
+                <button key={s.value} onClick={() => setSettings(st => ({ ...st, lockStyle: s.value }))}
+                  style={{
+                    flex: 1, padding: '10px', borderRadius: 8, border: 'none',
+                    fontWeight: 600, fontSize: 13, cursor: 'pointer',
+                    background: settings.lockStyle === s.value ? 'var(--accent)' : 'var(--bg-input)',
+                    color: settings.lockStyle === s.value ? 'white' : 'var(--text-secondary)',
+                  }}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {settings.lockStyle === 'widget' && (
+            <div className="form-group">
+              <label>Show widget by default</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {[true, false].map(v => (
+                  <button key={String(v)} onClick={() => setSettings(st => ({ ...st, showWidget: v }))}
+                    style={{
+                      flex: 1, padding: '10px', borderRadius: 8, border: 'none',
+                      fontWeight: 600, fontSize: 13, cursor: 'pointer',
+                      background: settings.showWidget === v ? 'var(--accent)' : 'var(--bg-input)',
+                      color: settings.showWidget === v ? 'white' : 'var(--text-secondary)',
+                    }}>
+                    {v ? 'Show' : 'Hidden'}
+                  </button>
+                ))}
+              </div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Hidden still runs in background — toggle from Trade page when locked.
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,0 +1,196 @@
+/* Scoped to [data-window="widget"] */
+
+[data-window="widget"] {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+[data-window="widget"] .wg-root {
+  background: #0a1020;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #f1f5f9;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  -webkit-app-region: drag;   /* entire widget is draggable */
+}
+
+/* Make interactive elements non-draggable */
+[data-window="widget"] button,
+[data-window="widget"] input,
+[data-window="widget"] textarea {
+  -webkit-app-region: no-drag;
+}
+
+[data-window="widget"] .wg-connecting {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+/* ── Header ── */
+[data-window="widget"] .wg-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+[data-window="widget"] .wg-header-left {
+  display: flex; align-items: center; gap: 7px;
+}
+[data-window="widget"] .wg-pulse {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: #3b82f6; box-shadow: 0 0 6px #3b82f6;
+  flex-shrink: 0;
+  animation: wgPulse 2s ease-in-out infinite;
+}
+[data-window="widget"] .wg-symbol {
+  font-size: 15px; font-weight: 800; color: #f1f5f9;
+}
+[data-window="widget"] .wg-dir {
+  font-size: 10px; font-weight: 800; padding: 2px 7px;
+  border-radius: 999px; text-transform: uppercase; letter-spacing: 0.06em;
+}
+[data-window="widget"] .wg-dir--buy  { background: rgba(34,197,94,0.15); color: #22c55e; }
+[data-window="widget"] .wg-dir--sell { background: rgba(239,68,68,0.15); color: #ef4444; }
+
+[data-window="widget"] .wg-header-right {
+  display: flex; align-items: center; gap: 6px;
+}
+[data-window="widget"] .wg-elapsed {
+  font-size: 11px; color: #475569; font-variant-numeric: tabular-nums;
+}
+[data-window="widget"] .wg-icon-btn {
+  background: none; border: none; cursor: pointer;
+  color: #475569; display: flex; padding: 2px;
+  border-radius: 4px;
+}
+[data-window="widget"] .wg-icon-btn:hover { color: #94a3b8; background: #1e293b; }
+
+/* ── Details ── */
+[data-window="widget"] .wg-details {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 6px 8px;
+  background: rgba(255,255,255,0.03);
+  border-radius: 6px;
+  border: 1px solid #1e293b;
+}
+[data-window="widget"] .wg-detail-row {
+  display: flex; justify-content: space-between;
+  font-size: 11px;
+}
+[data-window="widget"] .wg-detail-row span { color: #475569; }
+[data-window="widget"] .wg-detail-row strong { color: #94a3b8; font-weight: 700; }
+
+/* ── Action buttons ── */
+[data-window="widget"] .wg-actions {
+  display: flex; gap: 6px;
+}
+[data-window="widget"] .wg-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 10px; border-radius: 6px; font-size: 11px;
+  font-weight: 600; cursor: pointer; border: 1px solid;
+  font-family: inherit; transition: all 0.12s;
+  -webkit-app-region: no-drag;
+}
+[data-window="widget"] .wg-btn.disabled,
+[data-window="widget"] .wg-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+[data-window="widget"] .wg-btn-manage {
+  flex: 1; background: transparent; border-color: #1e293b; color: #64748b;
+  justify-content: center;
+}
+[data-window="widget"] .wg-btn-manage:hover { border-color: #f59e0b; color: #f59e0b; }
+
+[data-window="widget"] .wg-btn-close-trade {
+  flex: 1; background: transparent; border-color: #1e293b; color: #475569;
+  justify-content: center;
+}
+[data-window="widget"] .wg-btn-close-trade:hover { border-color: #ef4444; color: #ef4444; }
+
+[data-window="widget"] .wg-btn-primary {
+  background: #3b82f6; border-color: #3b82f6; color: white; justify-content: center;
+}
+[data-window="widget"] .wg-btn-primary:hover:not(:disabled) { background: #2563eb; }
+
+[data-window="widget"] .wg-btn-danger {
+  background: #ef4444; border-color: #ef4444; color: white; justify-content: center;
+}
+[data-window="widget"] .wg-btn-danger:hover:not(:disabled) { background: #dc2626; }
+
+[data-window="widget"] .wg-btn-ghost {
+  background: transparent; border-color: #1e293b; color: #64748b; justify-content: center;
+}
+[data-window="widget"] .wg-btn-ghost:hover { border-color: #334155; color: #94a3b8; }
+
+[data-window="widget"] .wg-row {
+  display: flex; gap: 6px;
+}
+
+/* ── Modal states (close / manage / journal) ── */
+[data-window="widget"] .wg-modal {
+  display: flex; flex-direction: column; gap: 8px;
+  -webkit-app-region: drag;
+}
+[data-window="widget"] .wg-modal-title {
+  font-size: 13px; font-weight: 700; color: #f1f5f9;
+}
+[data-window="widget"] .wg-textarea {
+  width: 100%; background: #060b18; border: 1px solid #1e293b;
+  border-radius: 6px; padding: 7px 9px; color: #f1f5f9; font-size: 11px;
+  font-family: inherit; resize: none; outline: none; min-height: 60px;
+  line-height: 1.5; -webkit-app-region: no-drag;
+}
+[data-window="widget"] .wg-textarea:focus { border-color: #3b82f6; }
+[data-window="widget"] .wg-input {
+  width: 100%; background: #060b18; border: 1px solid #1e293b;
+  border-radius: 6px; padding: 6px 9px; color: #f1f5f9; font-size: 11px;
+  font-family: inherit; outline: none; -webkit-app-region: no-drag;
+}
+[data-window="widget"] .wg-input:focus { border-color: #3b82f6; }
+[data-window="widget"] .wg-hint { font-size: 10px; color: #f59e0b; }
+[data-window="widget"] .wg-error {
+  font-size: 11px; color: #ef4444; padding: 5px 7px;
+  background: rgba(239,68,68,0.08); border-radius: 5px;
+  border: 1px solid rgba(239,68,68,0.2);
+}
+
+/* ── Manage options ── */
+[data-window="widget"] .wg-action-opt {
+  display: block; width: 100%; text-align: left; padding: 7px 9px;
+  background: #060b18; border: 1px solid #1e293b; border-radius: 6px;
+  color: #94a3b8; font-size: 12px; cursor: pointer; font-family: inherit;
+  transition: all 0.12s; -webkit-app-region: no-drag;
+}
+[data-window="widget"] .wg-action-opt:hover,
+[data-window="widget"] .wg-action-opt.selected {
+  border-color: #3b82f6; color: #f1f5f9; background: rgba(59,130,246,0.08);
+}
+
+/* ── Countdown ── */
+[data-window="widget"] .wg-countdown {
+  font-size: 36px; font-weight: 900; color: #3b82f6;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+
+/* ── Outcome buttons ── */
+[data-window="widget"] .wg-outcome {
+  flex: 1; padding: 6px; border-radius: 6px; border: 1px solid #1e293b;
+  background: #060b18; color: #475569; font-size: 14px; font-weight: 800;
+  cursor: pointer; font-family: inherit; -webkit-app-region: no-drag;
+}
+[data-window="widget"] .wg-outcome.selected-win       { background: rgba(34,197,94,0.15); border-color: #22c55e; color: #22c55e; }
+[data-window="widget"] .wg-outcome.selected-loss      { background: rgba(239,68,68,0.15); border-color: #ef4444; color: #ef4444; }
+[data-window="widget"] .wg-outcome.selected-breakeven,
+[data-window="widget"] .wg-outcome.selected-unknown   { background: rgba(245,158,11,0.15); border-color: #f59e0b; color: #f59e0b; }
+
+@keyframes wgPulse {
+  0%,100% { opacity:1; box-shadow: 0 0 6px #3b82f6; }
+  50%     { opacity:0.4; box-shadow: 0 0 2px #3b82f6; }
+}

@@ -206,19 +206,25 @@ export default function TradePage() {
             </div>
           )}
           <p style={{ marginTop:14, color:'#64748b', fontSize:13, fontStyle:'italic' }}>
-            🔒 MT5 is suspended. The overlay is running. Trust your plan.
+            🔒 MT5 is killed. The relaunch blocker is active. Trust your plan.
           </p>
-          <button
-            onClick={async () => {
-              if (window.confirm('Clear this lock? Only do this if the overlay is gone and the trade is closed.')) {
-                await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_close', unlockNote: 'Cleared stale lock', brokeDisc: false })
-                loadActiveTrade()
-              }
-            }}
-            style={{ marginTop: 12, background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer' }}
-          >
-            Clear stale lock
-          </button>
+          <div style={{ display:'flex', gap:8, marginTop:12 }}>
+            <button
+              onClick={() => window.api.widgetShow()}
+              style={{ background:'transparent', border:'1px solid var(--border)', borderRadius:8, padding:'7px 14px', color:'var(--text-muted)', fontSize:12, cursor:'pointer' }}>
+              Show widget
+            </button>
+            <button
+              onClick={async () => {
+                if (window.confirm('Clear this lock? Only do this if the trade is already closed.')) {
+                  await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_close', unlockNote: 'Cleared stale lock', brokeDisc: false })
+                  loadActiveTrade()
+                }
+              }}
+              style={{ background:'transparent', border:'1px solid var(--border)', borderRadius:8, padding:'7px 14px', color:'var(--text-muted)', fontSize:12, cursor:'pointer' }}>
+              Clear stale lock
+            </button>
+          </div>
         </div>
       ) : (
         // ── New trade setup ────────────────────────────────────────────────

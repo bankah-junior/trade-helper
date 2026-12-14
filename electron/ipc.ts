@@ -11,8 +11,10 @@ import {
 import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
 import { killMt5, launchMt5, isMt5Running, startMt5Blocker, stopMt5Blocker } from './processManager'
 import {
-  getMainWindow, getOverlayWindow, getTimerWindow,
+  getMainWindow, getOverlayWindow, getWidgetWindow, getTimerWindow,
   createOverlayWindow, destroyOverlayWindow,
+  createWidgetWindow, destroyWidgetWindow,
+  showWidgetWindow, hideWidgetWindow,
   createTimerWindow, destroyTimerWindow,
   broadcastToOverlays,
 } from './main'
@@ -133,32 +135,19 @@ function stopPoller() {
 }
 
 // ── Management window ─────────────────────────────────────────────────────────
-// Flow:
-//   1. Stop relaunch blocker so MT5 can open
-//   2. Destroy overlay
-//   3. Launch MT5
-//   4. Show corner timer
-//   5. Count down
-//   6. Kill MT5 again
-//   7. Restart blocker
-//   8. Recreate overlay
 
 async function runManagementWindow(trade: Trade, action: string): Promise<void> {
-  const { managementCountdownSeconds } = getSettings()
+  const { managementCountdownSeconds, lockStyle } = getSettings()
 
-  // 1. Stop blocker so MT5 can open
   stopMt5Blocker()
 
-  // 2. Take down the fullscreen overlay
-  destroyOverlayWindow()
+  // Hide whichever lock UI is active
+  if (lockStyle === 'fullscreen') destroyOverlayWindow()
+  else hideWidgetWindow()
 
-  // 3. Launch MT5
   await launchMt5()
-
-  // 4. Show corner timer
   createTimerWindow(trade.symbol, action)
 
-  // 5. Count down
   await new Promise<void>((resolve) => {
     let remaining = managementCountdownSeconds
     const interval = setInterval(() => {
@@ -168,17 +157,13 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
     }, 1000)
   })
 
-  // 6. Destroy timer widget
   destroyTimerWindow()
-
-  // 7. Kill MT5 again
   await killMt5()
-
-  // 8. Restart relaunch blocker
   startMt5Blocker()
 
-  // 9. Bring the full overlay back
-  createOverlayWindow()
+  // Restore lock UI
+  if (lockStyle === 'fullscreen') createOverlayWindow()
+  else showWidgetWindow()
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
@@ -188,10 +173,10 @@ export function setupIpcHandlers() {
   ipcMain.handle(IPC.LOCK_START, async (_e, tradeId: string, scheduledUnlockAt: number | null) =>
     activateLock(tradeId, scheduledUnlockAt))
 
-  ipcMain.handle(IPC.LOCK_RELEASE, async (e, tradeId: string, reason: string, note: string) => {
+  ipcMain.handle(IPC.LOCK_RELEASE, async (_e, tradeId: string, reason: string, note: string) => {
     const { unlockCountdownSeconds } = getSettings()
-    const win = BrowserWindow.fromWebContents(e.sender)!
-    await runUnlockCountdown(unlockCountdownSeconds, win)
+    // Countdown runs in main process — no window reference needed, fixes the freeze
+    await runUnlockCountdown(unlockCountdownSeconds)
     return releaseLock(tradeId, reason as UnlockReason, note, false)
   })
 
@@ -265,6 +250,10 @@ export function setupIpcHandlers() {
       return { success: false, error: String(e) }
     }
   })
+
+  // Widget show/hide
+  ipcMain.handle(IPC.WIDGET_SHOW, () => { showWidgetWindow(); return { success: true } })
+  ipcMain.handle(IPC.WIDGET_HIDE, () => { hideWidgetWindow(); return { success: true } })
 
   // Quit
   ipcMain.handle('app:quit', () => app.quit())
