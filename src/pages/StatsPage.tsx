@@ -1,50 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import type { Trade, JournalEntry } from '../../electron/types'
 import { AlertTriangle, TrendingUp, TrendingDown, Award } from 'lucide-react'
-
-interface Stats {
-  total: number
-  wins: number
-  losses: number
-  breakeven: number
-  winRate: number
-  totalPnl: number
-  discBreaks: number
-  avgRR: number
-}
-
-function computeStats(trades: Trade[], journals: JournalEntry[]): Stats {
-  const completed = trades.filter(t => t.status !== 'active')
-  const jMap = new Map(journals.map(j => [j.tradeId, j]))
-
-  let wins = 0, losses = 0, breakeven = 0, totalPnl = 0, discBreaks = 0, rrSum = 0, rrCount = 0
-
-  for (const t of completed) {
-    if (t.brokeDisc) discBreaks++
-    const j = jMap.get(t.id)
-    if (!j) continue
-    if (j.outcome === 'win') wins++
-    else if (j.outcome === 'loss') losses++
-    else if (j.outcome === 'breakeven') breakeven++
-    if (j.pnl !== null) totalPnl += j.pnl
-
-    if (t.entryPrice && t.stopLoss && t.takeProfit) {
-      const slDist = Math.abs(t.entryPrice - t.stopLoss)
-      const tpDist = Math.abs(t.takeProfit - t.entryPrice)
-      if (slDist > 0) { rrSum += tpDist / slDist; rrCount++ }
-    }
-  }
-
-  const judged = wins + losses + breakeven
-  return {
-    total: completed.length,
-    wins, losses, breakeven,
-    winRate: judged > 0 ? Math.round((wins / judged) * 100) : 0,
-    totalPnl: Math.round(totalPnl * 100) / 100,
-    discBreaks,
-    avgRR: rrCount > 0 ? Math.round((rrSum / rrCount) * 100) / 100 : 0,
-  }
-}
+import { computeStats } from '../stats'
+import type { Stats } from '../stats'
 
 export default function StatsPage() {
   const [stats, setStats] = useState<Stats | null>(null)

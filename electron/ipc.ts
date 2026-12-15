@@ -27,6 +27,8 @@ import {
   resizeWidgetWindow,
 } from './main'
 
+const isE2ETest = !app.isPackaged && process.env.TRADE_HELPER_E2E === '1'
+
 // ── Python bridge ─────────────────────────────────────────────────────────────
 
 function runBridge(args: string[], terminalPath?: string | null): Promise<unknown> {
@@ -152,6 +154,7 @@ function ensurePriceStream(trade: Trade) {
 }
 
 function startPoller() {
+  if (isE2ETest) return
   if (pollTimer) return
   knownTickets.clear()
   initialScanDone = false
@@ -284,6 +287,9 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
 export function setupIpcHandlers() {
 
   ipcMain.handle(IPC.LOCK_START, async (_e, tradeId: string, scheduledUnlockAt: number | null) => {
+    if (isE2ETest) {
+      return { success: true, message: 'Test lock simulated; no MT5 process was touched.' }
+    }
     const trade = getAllTrades().find(candidate => candidate.id === tradeId)
     return activateLock(tradeId, scheduledUnlockAt, trade?.mt5InstancePath)
   })
@@ -336,7 +342,22 @@ export function setupIpcHandlers() {
   })
 
   // MT5 bridge
-  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridgeForRunningInstances(['positions']))
+  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, () => isE2ETest
+    ? [{
+        ticket: 90001,
+        symbol: 'EURUSD',
+        direction: 'BUY',
+        entryPrice: 1.1,
+        stopLoss: 1.09,
+        takeProfit: 1.12,
+        lotSize: 0.1,
+        profit: 5,
+        currentPrice: 1.105,
+        pointSize: 0.00001,
+        mt5InstancePath: 'C:\\TestBroker\\terminal64.exe',
+        assetClass: 'forex',
+      } satisfies Mt5Position]
+    : runBridgeForRunningInstances(['positions']))
   ipcMain.handle(IPC.MT5_FETCH_TICK,      (_e, symbol: string) => runBridge(['tick', symbol]))
   ipcMain.handle(IPC.MT5_POLL_START,      ()                   => { startPoller(); return { success: true } })
   ipcMain.handle(IPC.MT5_POLL_STOP,       ()                   => { stopPoller();  return { success: true } })

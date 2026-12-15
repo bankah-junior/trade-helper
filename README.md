@@ -65,6 +65,12 @@ Installers are uploaded as release artifacts automatically.
 | MT5 process name | `terminal64.exe` | Override if your install is different or use a full path |
 | MT5 lock scope | Trade's instance | Blocks and restores only the terminal that supplied the selected trade; choose **All instances** to include every matching MT5 terminal |
 
+## Automated tests
+
+Run `npm test` for the MT5 lock-target unit tests and the Electron settings smoke test. The end-to-end test builds the app and uses an isolated temporary profile; MT5 polling is disabled for that test, so it does not connect to or control a real terminal. Use `npm run test:unit` to run only the fast unit tests, or `npm run test:e2e` for the desktop test. Playwright writes an HTML report to `playwright-report/`; open it with `npm run test:e2e:report`. See [test.md](./tests/test.md) for detailed coverage, safety boundaries, and commands.
+
+GitHub Actions runs the complete test suite and typecheck on Windows for pushes and pull requests to `main`.
+
 ## Data
 
 All trade data is stored in a local SQLite database in your OS user data directory:

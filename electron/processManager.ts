@@ -7,26 +7,14 @@
 
 import { exec, execFile, spawn } from 'child_process'
 import { promisify } from 'util'
-import path from 'path'
 import { getSettings } from './db'
-import type { Mt5LockScope } from './types'
+import { createMt5LockTarget, selectMt5Instances } from './mt5LockTarget'
+import type { Mt5Instance, Mt5LockTarget } from './mt5LockTarget'
 
 const execAsync = promisify(exec)
 const execFileAsync = promisify(execFile)
 
-interface Mt5Process {
-  pid: number
-  executablePath: string
-}
-
-interface LockTarget {
-  scope: Mt5LockScope
-  processName: string
-  instancePath: string | null
-  restorePaths: string[]
-}
-
-let lockTarget: LockTarget | null = null
+let lockTarget: Mt5LockTarget | null = null
 let blockerTimer: ReturnType<typeof setInterval> | null = null
 let blockerBusy = false
 
@@ -34,19 +22,11 @@ function processBaseName(processName: string): string {
   return processName.replace(/^.*[\\/]/, '')
 }
 
-function samePath(a: string, b: string): boolean {
-  const left = path.normalize(a)
-  const right = path.normalize(b)
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right
-}
-
 function encodePowerShell(script: string): string {
   return Buffer.from(script, 'utf16le').toString('base64')
 }
 
-export async function listMt5Instances(processName = getSettings().mt5ProcessName): Promise<Mt5Process[]> {
+export async function listMt5Instances(processName = getSettings().mt5ProcessName): Promise<Mt5Instance[]> {
   const name = processBaseName(processName)
 
   if (process.platform === 'win32') {
@@ -66,7 +46,7 @@ export async function listMt5Instances(processName = getSettings().mt5ProcessNam
     if (!stdout.trim()) return []
     const parsed: unknown = JSON.parse(stdout)
     const rows = Array.isArray(parsed) ? parsed : [parsed]
-    return rows.flatMap((row): Mt5Process[] => {
+    return rows.flatMap((row): Mt5Instance[] => {
       if (!row || typeof row !== 'object') return []
       const item = row as { ProcessId?: number; ExecutablePath?: string }
       if (typeof item.ProcessId !== 'number' || typeof item.ExecutablePath !== 'string') return []
@@ -85,7 +65,7 @@ export async function listMt5Instances(processName = getSettings().mt5ProcessNam
         return null
       }
     }))
-    return instances.filter((instance): instance is Mt5Process =>
+    return instances.filter((instance): instance is Mt5Instance =>
       instance !== null && instance.executablePath.length > 0
     )
   } catch {
@@ -101,14 +81,7 @@ export async function isMt5Running(): Promise<boolean> {
   return (await listMt5Instances()).length > 0
 }
 
-function selectProcesses(processes: Mt5Process[], target: LockTarget): Mt5Process[] {
-  if (target.scope === 'all-instances') return processes
-  const { instancePath } = target
-  if (!instancePath) return []
-  return processes.filter(instance => samePath(instance.executablePath, instancePath))
-}
-
-async function terminateProcesses(processes: Mt5Process[]): Promise<{ success: boolean; message: string }> {
+async function terminateProcesses(processes: Mt5Instance[]): Promise<{ success: boolean; message: string }> {
   const failures: string[] = []
   for (const instance of processes) {
     try {
@@ -129,27 +102,18 @@ async function terminateProcesses(processes: Mt5Process[]): Promise<{ success: b
       : 'The selected MT5 instance was not running.' }
 }
 
-async function createLockTarget(instancePath?: string | null): Promise<LockTarget | null> {
+async function createLockTarget(instancePath?: string | null): Promise<Mt5LockTarget | null> {
   if (lockTarget) return lockTarget
   const { mt5LockScope, mt5ProcessName } = getSettings()
-  if (mt5LockScope === 'all-instances') {
-    const processes = await listMt5Instances(mt5ProcessName)
-    lockTarget = {
-      scope: mt5LockScope,
-      processName: mt5ProcessName,
-      instancePath: null,
-      restorePaths: [...new Set(processes.map(instance => instance.executablePath))],
-    }
-    return lockTarget
-  }
-  if (!instancePath?.trim()) return null
-  const normalizedPath = path.normalize(instancePath.trim())
-  lockTarget = {
-    scope: 'trade-instance',
-    processName: mt5ProcessName,
-    instancePath: normalizedPath,
-    restorePaths: [normalizedPath],
-  }
+  const runningInstances = mt5LockScope === 'all-instances'
+    ? await listMt5Instances(mt5ProcessName)
+    : []
+  lockTarget = createMt5LockTarget(
+    mt5LockScope,
+    mt5ProcessName,
+    runningInstances,
+    instancePath,
+  )
   return lockTarget
 }
 
@@ -163,7 +127,7 @@ export async function killMt5(instancePath?: string | null): Promise<{ success: 
   }
 
   const processes = await listMt5Instances(target.processName)
-  const result = await terminateProcesses(selectProcesses(processes, target))
+  const result = await terminateProcesses(selectMt5Instances(processes, target))
   if (!result.success) lockTarget = null
   return result
 }
@@ -173,7 +137,7 @@ async function enforceMt5Blocker(): Promise<void> {
   blockerBusy = true
   try {
     const processes = await listMt5Instances(lockTarget.processName)
-    const targets = selectProcesses(processes, lockTarget)
+    const targets = selectMt5Instances(processes, lockTarget)
     const result = await terminateProcesses(targets)
     if (!result.success) console.error(result.message)
   } catch (error) {
@@ -201,7 +165,12 @@ export async function getMt5DisplayBounds(instancePath?: string | null): Promise
   if (process.platform !== 'win32') return null
   const instances = await listMt5Instances()
   const instance = instancePath
-    ? instances.find(candidate => samePath(candidate.executablePath, instancePath))
+    ? instances.find(candidate => selectMt5Instances([candidate], {
+        scope: 'trade-instance',
+        processName: getSettings().mt5ProcessName,
+        instancePath,
+        restorePaths: [instancePath],
+      }).length > 0)
     : instances[0]
   if (!instance) return null
 

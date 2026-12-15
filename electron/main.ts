@@ -5,6 +5,15 @@ import { getMt5DisplayBounds } from './processManager'
 import type { Mt5Position } from './types'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+const isE2ETest = !app.isPackaged && process.env.TRADE_HELPER_E2E === '1'
+
+if (isE2ETest) {
+  const testUserDataPath = process.env.TRADE_HELPER_E2E_USER_DATA
+  if (!testUserDataPath || !path.isAbsolute(testUserDataPath)) {
+    throw new Error('TRADE_HELPER_E2E_USER_DATA must be an absolute path.')
+  }
+  app.setPath('userData', testUserDataPath)
+}
 
 let mainWindow:    BrowserWindow | null = null
 let overlayWindow: BrowserWindow | null = null
@@ -75,7 +84,7 @@ function createMainWindow() {
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173')
-    mainWindow.webContents.openDevTools()
+    if (!isE2ETest) mainWindow.webContents.openDevTools()
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
