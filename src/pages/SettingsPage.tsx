@@ -14,6 +14,7 @@ const DEFAULT: AppSettings = {
   lockStyle: 'widget',
   showWidget: true,
   priceSymbolMappings: DEFAULT_PRICE_SYMBOL_MAPPINGS,
+  mt5LockScope: 'trade-instance',
 }
 
 export default function SettingsPage() {
@@ -69,6 +70,29 @@ export default function SettingsPage() {
       <div className="card">
         <h3 style={{ marginBottom: 20, fontWeight: 700 }}>Lock Behaviour</h3>
         <div className="form-grid">
+          <div className="form-group full-width">
+            <label>MT5 lock scope</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {([
+                { value: 'trade-instance', label: "Trade's instance" },
+                { value: 'all-instances', label: 'All instances' },
+              ] as const).map(option => (
+                <button key={option.value}
+                  onClick={() => setSettings(s => ({ ...s, mt5LockScope: option.value }))}
+                  style={{
+                    flex: 1, padding: 10, borderRadius: 8, border: 'none',
+                    fontWeight: 600, fontSize: 13,
+                    background: settings.mt5LockScope === option.value ? 'var(--accent)' : 'var(--bg-input)',
+                    color: settings.mt5LockScope === option.value ? 'white' : 'var(--text-secondary)',
+                  }}>
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              By default, only the MT5 terminal that owns the selected trade is blocked. Choose all instances to block every terminal using the configured process name.
+            </span>
+          </div>
           <div className="form-group">
             <label>Close countdown (seconds)</label>
             <input type="number" min={10} max={300}

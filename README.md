@@ -63,6 +63,7 @@ Installers are uploaded as release artifacts automatically.
 |---|---|---|
 | Unlock countdown | 60s | Cooling-off period before overlay closes |
 | MT5 process name | `terminal64.exe` | Override if your install is different or use a full path |
+| MT5 lock scope | Trade's instance | Blocks and restores only the terminal that supplied the selected trade; choose **All instances** to include every matching MT5 terminal |
 
 ## Data
 

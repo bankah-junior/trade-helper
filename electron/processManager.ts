@@ -1,203 +1,313 @@
 /**
  * MT5 process control.
  *
- * Lock strategy (Layer 1 + Layer 2):
- *   Layer 1 — Kill MT5 completely. Trade stays live because SL/TP are
- *             server-side; the broker's server holds the position.
- *   Layer 2 — Relaunch blocker: poll every second, kill MT5 the instant
- *             it reappears regardless of how it was started.
- *
- * Key design: we capture the full executable path BEFORE killing so we
- * can relaunch the exact same binary on unlock — works for any broker
- * (Darwinex, XM, IC Markets, etc.) without hardcoded paths.
+ * A lock targets either the terminal instance that supplied the trade or
+ * every process matching the configured MT5 process name.
  */
 
-import { exec, spawn } from 'child_process'
+import { exec, execFile, spawn } from 'child_process'
 import { promisify } from 'util'
+import path from 'path'
 import { getSettings } from './db'
+import type { Mt5LockScope } from './types'
 
 const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
-// Stored when we kill MT5 — used to relaunch the right binary on unlock
-let storedMt5Path: string | null = null
+interface Mt5Process {
+  pid: number
+  executablePath: string
+}
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+interface LockTarget {
+  scope: Mt5LockScope
+  processName: string
+  instancePath: string | null
+  restorePaths: string[]
+}
 
-function processBaseName(mt5ProcessName: string): string {
-  return mt5ProcessName.replace(/^.*[\\/]/, '')
+let lockTarget: LockTarget | null = null
+let blockerTimer: ReturnType<typeof setInterval> | null = null
+let blockerBusy = false
+
+function processBaseName(processName: string): string {
+  return processName.replace(/^.*[\\/]/, '')
+}
+
+function samePath(a: string, b: string): boolean {
+  const left = path.normalize(a)
+  const right = path.normalize(b)
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right
+}
+
+function encodePowerShell(script: string): string {
+  return Buffer.from(script, 'utf16le').toString('base64')
+}
+
+export async function listMt5Instances(processName = getSettings().mt5ProcessName): Promise<Mt5Process[]> {
+  const name = processBaseName(processName)
+
+  if (process.platform === 'win32') {
+    const script = `
+      $targetName = [Environment]::GetEnvironmentVariable('TRADE_HELPER_MT5_NAME')
+      Get-CimInstance Win32_Process |
+        Where-Object { $_.Name -ieq $targetName -and $_.ExecutablePath } |
+        Select-Object ProcessId, ExecutablePath |
+        ConvertTo-Json -Compress
+    `
+    const { stdout } = await execFileAsync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(script),
+    ], {
+      timeout: 5000,
+      env: { ...process.env, TRADE_HELPER_MT5_NAME: name },
+    })
+    if (!stdout.trim()) return []
+    const parsed: unknown = JSON.parse(stdout)
+    const rows = Array.isArray(parsed) ? parsed : [parsed]
+    return rows.flatMap((row): Mt5Process[] => {
+      if (!row || typeof row !== 'object') return []
+      const item = row as { ProcessId?: number; ExecutablePath?: string }
+      if (typeof item.ProcessId !== 'number' || typeof item.ExecutablePath !== 'string') return []
+      return [{ pid: item.ProcessId, executablePath: item.ExecutablePath }]
+    })
+  }
+
+  try {
+    const { stdout } = await execFileAsync('pgrep', ['-x', name.replace(/\.exe$/i, '')], { timeout: 3000 })
+    const pids = stdout.trim().split(/\s+/).filter(Boolean).map(Number)
+    const instances = await Promise.all(pids.map(async pid => {
+      try {
+        const { stdout: executablePath } = await execFileAsync('readlink', ['-f', `/proc/${pid}/exe`], { timeout: 2000 })
+        return { pid, executablePath: executablePath.trim() }
+      } catch {
+        return null
+      }
+    }))
+    return instances.filter((instance): instance is Mt5Process =>
+      instance !== null && instance.executablePath.length > 0
+    )
+  } catch {
+    return []
+  }
 }
 
 export async function getMt5Pid(): Promise<number | null> {
-  const name = processBaseName(getSettings().mt5ProcessName)
-  try {
-    if (process.platform === 'win32') {
-      const { stdout } = await execAsync(
-        `tasklist /FI "IMAGENAME eq ${name}" /FO CSV /NH`,
-        { timeout: 3000 }
-      )
-      const match = stdout.match(/"[^"]+","(\d+)"/)
-      return match ? parseInt(match[1], 10) : null
-    } else {
-      const { stdout } = await execAsync(`pgrep -x "${name}"`, { timeout: 3000 })
-      const pid = parseInt(stdout.trim(), 10)
-      return isNaN(pid) ? null : pid
-    }
-  } catch {
-    return null
-  }
+  return (await listMt5Instances())[0]?.pid ?? null
 }
 
 export async function isMt5Running(): Promise<boolean> {
-  return (await getMt5Pid()) !== null
+  return (await listMt5Instances()).length > 0
 }
 
-// ── Get the full executable path of the running MT5 process ──────────────────
+function selectProcesses(processes: Mt5Process[], target: LockTarget): Mt5Process[] {
+  if (target.scope === 'all-instances') return processes
+  const { instancePath } = target
+  if (!instancePath) return []
+  return processes.filter(instance => samePath(instance.executablePath, instancePath))
+}
 
-async function getMt5ExePath(): Promise<string | null> {
-  if (process.platform !== 'win32') return null
-  const name = processBaseName(getSettings().mt5ProcessName).replace(/\.exe$/i, '')
+async function terminateProcesses(processes: Mt5Process[]): Promise<{ success: boolean; message: string }> {
+  const failures: string[] = []
+  for (const instance of processes) {
+    try {
+      if (process.platform === 'win32') {
+        await execFileAsync('taskkill.exe', ['/F', '/PID', String(instance.pid)], { timeout: 5000 })
+      } else {
+        process.kill(instance.pid, 'SIGKILL')
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/no such process|not found|already exited/i.test(message)) failures.push(`${instance.pid}: ${message}`)
+    }
+  }
+  return failures.length
+    ? { success: false, message: `Could not stop MT5 process(es): ${failures.join('; ')}` }
+    : { success: true, message: processes.length
+      ? `Stopped ${processes.length} MT5 instance process(es).`
+      : 'The selected MT5 instance was not running.' }
+}
+
+async function createLockTarget(instancePath?: string | null): Promise<LockTarget | null> {
+  if (lockTarget) return lockTarget
+  const { mt5LockScope, mt5ProcessName } = getSettings()
+  if (mt5LockScope === 'all-instances') {
+    const processes = await listMt5Instances(mt5ProcessName)
+    lockTarget = {
+      scope: mt5LockScope,
+      processName: mt5ProcessName,
+      instancePath: null,
+      restorePaths: [...new Set(processes.map(instance => instance.executablePath))],
+    }
+    return lockTarget
+  }
+  if (!instancePath?.trim()) return null
+  const normalizedPath = path.normalize(instancePath.trim())
+  lockTarget = {
+    scope: 'trade-instance',
+    processName: mt5ProcessName,
+    instancePath: normalizedPath,
+    restorePaths: [normalizedPath],
+  }
+  return lockTarget
+}
+
+export async function killMt5(instancePath?: string | null): Promise<{ success: boolean; message: string }> {
+  const target = await createLockTarget(instancePath)
+  if (!target) {
+    return {
+      success: false,
+      message: 'Cannot identify the MT5 instance for this trade. Re-import the position or choose “All instances” in Settings.',
+    }
+  }
+
+  const processes = await listMt5Instances(target.processName)
+  const result = await terminateProcesses(selectProcesses(processes, target))
+  if (!result.success) lockTarget = null
+  return result
+}
+
+async function enforceMt5Blocker(): Promise<void> {
+  if (blockerBusy || !lockTarget) return
+  blockerBusy = true
   try {
-    const { stdout } = await execAsync(
-      `powershell -NoProfile -WindowStyle Hidden -Command "(Get-Process -Name '${name}' -ErrorAction SilentlyContinue | Select-Object -First 1).Path"`,
-      { timeout: 3000 }
-    )
-    const p = stdout.trim()
-    return p.length > 0 ? p : null
-  } catch {
-    return null
+    const processes = await listMt5Instances(lockTarget.processName)
+    const targets = selectProcesses(processes, lockTarget)
+    const result = await terminateProcesses(targets)
+    if (!result.success) console.error(result.message)
+  } catch (error) {
+    console.error('Could not inspect MT5 processes while lock is active:', error)
+  } finally {
+    blockerBusy = false
   }
 }
-
-// ── Layer 1: Kill ─────────────────────────────────────────────────────────────
-
-export async function killMt5(): Promise<{ success: boolean; message: string }> {
-  const name = processBaseName(getSettings().mt5ProcessName)
-
-  // Capture path BEFORE killing so we can relaunch later
-  const exePath = await getMt5ExePath()
-  if (exePath) storedMt5Path = exePath
-
-  try {
-    if (process.platform === 'win32') {
-      await execAsync(`taskkill /F /IM "${name}"`, { timeout: 5000 })
-    } else {
-      await execAsync(`pkill -9 -x "${name.replace(/\.exe$/i, '')}"`, { timeout: 5000 })
-    }
-    return { success: true, message: `MT5 (${name}) terminated.` }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    if (msg.includes('not found') || msg.includes('No such process') ||
-        msg.includes('ERROR: The process')) {
-      return { success: true, message: 'MT5 was not running.' }
-    }
-    return { success: false, message: msg }
-  }
-}
-
-// ── Layer 2: Relaunch blocker ─────────────────────────────────────────────────
-
-let blockerTimer: ReturnType<typeof setInterval> | null = null
-let blockerActive = false
 
 export function startMt5Blocker() {
   if (blockerTimer) return
-  blockerActive = true
-
-  const name = processBaseName(getSettings().mt5ProcessName)
-
-  blockerTimer = setInterval(() => {
-    if (!blockerActive) return
-    if (process.platform === 'win32') {
-      exec(`taskkill /F /IM "${name}" >nul 2>&1`)
-    } else {
-      exec(`pkill -9 -x "${name.replace(/\.exe$/i, '')}" 2>/dev/null`)
-    }
-  }, 1000)
+  if (!lockTarget) {
+    console.error('Cannot start the MT5 blocker before selecting a lock target.')
+    return
+  }
+  blockerTimer = setInterval(() => { void enforceMt5Blocker() }, 1000)
 }
 
 export function stopMt5Blocker() {
-  blockerActive = false
   if (blockerTimer) { clearInterval(blockerTimer); blockerTimer = null }
+  blockerBusy = false
 }
 
-// ── Get the display MT5's window is on ───────────────────────────────────────
-
-export async function getMt5DisplayBounds(): Promise<Electron.Rectangle | null> {
+export async function getMt5DisplayBounds(instancePath?: string | null): Promise<Electron.Rectangle | null> {
   if (process.platform !== 'win32') return null
-  const name = processBaseName(getSettings().mt5ProcessName).replace(/\.exe$/i, '')
-  try {
-    const ps = `
-      Add-Type @"
-      using System; using System.Runtime.InteropServices;
-      public class WinInfo {
-        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
-      }
+  const instances = await listMt5Instances()
+  const instance = instancePath
+    ? instances.find(candidate => samePath(candidate.executablePath, instancePath))
+    : instances[0]
+  if (!instance) return null
+
+  const script = `
+    Add-Type @"
+    using System; using System.Runtime.InteropServices;
+    public class WinInfo {
+      [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+      [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+    }
 "@
-      $proc = Get-Process -Name "${name}" -ErrorAction SilentlyContinue | Select-Object -First 1
-      if ($proc -and $proc.MainWindowHandle -ne 0) {
-        $r = New-Object WinInfo+RECT
-        [WinInfo]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
-        "$($r.L),$($r.T),$($r.R),$($r.B)"
-      }
-    `
-    const { stdout } = await execAsync(
-      `powershell -NoProfile -WindowStyle Hidden -Command "${ps.replace(/\n\s*/g, ' ')}"`,
-      { timeout: 3000 }
-    )
+    $proc = Get-Process -Id $env:TRADE_HELPER_MT5_PID -ErrorAction SilentlyContinue
+    if ($proc -and $proc.MainWindowHandle -ne 0) {
+      $r = New-Object WinInfo+RECT
+      [WinInfo]::GetWindowRect($proc.MainWindowHandle, [ref]$r) | Out-Null
+      "$($r.L),$($r.T),$($r.R),$($r.B)"
+    }
+  `
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShell(script),
+    ], {
+      timeout: 3000,
+      env: { ...process.env, TRADE_HELPER_MT5_PID: String(instance.pid) },
+    })
     const parts = stdout.trim().split(',').map(Number)
     if (parts.length !== 4 || parts.some(isNaN)) return null
-    const [l, t, r, b] = parts
-    return { x: Math.round((l + r) / 2), y: Math.round((t + b) / 2), width: r - l, height: b - t }
+    const [left, top, right, bottom] = parts
+    return {
+      x: Math.round((left + right) / 2),
+      y: Math.round((top + bottom) / 2),
+      width: right - left,
+      height: bottom - top,
+    }
   } catch {
     return null
   }
 }
 
-// ── Relaunch MT5 on unlock ────────────────────────────────────────────────────
+function launchProcess(executablePath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executablePath, [], { detached: true, stdio: 'ignore' })
+    child.once('error', reject)
+    child.once('spawn', () => {
+      child.unref()
+      resolve()
+    })
+  })
+}
 
-export async function launchMt5(): Promise<{ success: boolean; message: string }> {
+async function fallbackLaunchCandidates(): Promise<string[]> {
   const { mt5ProcessName } = getSettings()
-
-  // Priority order:
-  // 1. Path captured when we killed MT5 (most reliable — exact binary)
-  // 2. mt5ProcessName if it's a full path (user configured)
-  // 3. Common broker install paths as fallback
-
   const isFullPath = mt5ProcessName.includes('\\') || mt5ProcessName.includes('/')
-
   const candidates = [
-    storedMt5Path,
     isFullPath ? mt5ProcessName : null,
     'C:\\Program Files\\MetaTrader 5\\terminal64.exe',
     'C:\\Program Files (x86)\\MetaTrader 5\\terminal64.exe',
-  ].filter(Boolean) as string[]
+  ].filter((candidate): candidate is string => Boolean(candidate))
 
-  // Also scan common broker-named install dirs dynamically
-  const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
-  const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+  if (process.platform === 'win32') {
+    const programFiles = process.env['ProgramFiles'] ?? 'C:\\Program Files'
+    const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+    for (const directory of [programFiles, programFilesX86]) {
+      try {
+        const { stdout } = await execAsync(
+          `powershell -NoProfile -WindowStyle Hidden -Command "Get-ChildItem '${directory}' -Filter terminal64.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName"`,
+          { timeout: 5000 }
+        )
+        if (stdout.trim()) candidates.push(stdout.trim())
+      } catch {
+        // Continue through the remaining known install locations.
+      }
+    }
+  }
+  return [...new Set(candidates)]
+}
 
-  for (const dir of [programFiles, programFilesX86]) {
+export async function launchMt5(instancePath?: string | null): Promise<{ success: boolean; message: string }> {
+  const target = lockTarget ?? await createLockTarget(instancePath)
+  const targetPaths = target?.scope === 'trade-instance'
+    ? target.restorePaths
+    : target?.restorePaths ?? []
+  const candidates = targetPaths.length ? targetPaths : await fallbackLaunchCandidates()
+  const launched: string[] = []
+  const failures: string[] = []
+
+  for (const executablePath of candidates) {
     try {
-      const { stdout } = await execAsync(
-        `powershell -NoProfile -WindowStyle Hidden -Command "Get-ChildItem '${dir}' -Filter terminal64.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName"`,
-        { timeout: 5000 }
-      )
-      const found = stdout.trim()
-      if (found) candidates.push(found)
-    } catch { /* skip */ }
+      await launchProcess(executablePath)
+      launched.push(executablePath)
+    } catch (error) {
+      failures.push(`${executablePath}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
-  for (const p of candidates) {
-    try {
-      spawn(p, [], { detached: true, stdio: 'ignore' }).unref()
-      storedMt5Path = p  // remember for next time
-      return { success: true, message: `MT5 launched from ${p}` }
-    } catch { /* try next */ }
+  if (launched.length) {
+    return { success: true, message: `Launched ${launched.length} MT5 instance(s).` }
   }
-
   return {
     success: false,
-    message: 'Could not find MT5. Set the full path in Settings → MT5 process name, e.g. C:\\Program Files\\Darwinex MetaTrader 5\\terminal64.exe',
+    message: failures.length
+      ? `Could not launch MT5: ${failures.join('; ')}`
+      : 'Could not find an MT5 installation to launch. Set the full path in Settings → MT5 process name.',
   }
+}
+
+export function clearMt5LockTarget() {
+  lockTarget = null
 }

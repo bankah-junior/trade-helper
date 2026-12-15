@@ -15,6 +15,7 @@ const DEFAULTS: AppSettings = {
   lockStyle: 'widget',
   showWidget: true,
   priceSymbolMappings: DEFAULT_PRICE_SYMBOL_MAPPINGS,
+  mt5LockScope: 'trade-instance',
 }
 
 interface DbData {

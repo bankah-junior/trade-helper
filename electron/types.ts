@@ -4,6 +4,7 @@ export type TradeStatus    = 'active' | 'completed' | 'cancelled'
 export type UnlockReason   = 'tp_hit' | 'sl_hit' | 'manual_close' | 'auto_timer' | 'management'
 export type ManagementAction = 'breakeven' | 'trail_stop' | 'partial_close'
 export type PriceAlertMode = 'none' | 'price' | 'points'
+export type Mt5LockScope = 'trade-instance' | 'all-instances'
 
 export interface Trade {
   id: string
@@ -15,6 +16,7 @@ export interface Trade {
   takeProfit: number
   lotSize: number
   notes: string
+  mt5InstancePath?: string | null
   priceAlertMode: PriceAlertMode
   priceAlertValues?: number[]
   priceAlertValue?: number | null
@@ -52,6 +54,7 @@ export interface AppSettings {
   lockStyle: 'widget' | 'fullscreen'   // widget = floating panel, fullscreen = overlay
   showWidget: boolean                   // whether the widget is visible (default true)
   priceSymbolMappings: Record<string, string>
+  mt5LockScope: Mt5LockScope
 }
 
 export interface Mt5Position {
@@ -65,6 +68,7 @@ export interface Mt5Position {
   profit: number
   currentPrice: number | null
   pointSize: number | null
+  mt5InstancePath?: string | null
   assetClass: AssetClass
 }
 

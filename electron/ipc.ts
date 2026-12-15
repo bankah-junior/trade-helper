@@ -12,7 +12,10 @@ import {
   getSettings, setSettings,
 } from './db'
 import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
-import { killMt5, launchMt5, isMt5Running, startMt5Blocker, stopMt5Blocker } from './processManager'
+import {
+  clearMt5LockTarget, killMt5, launchMt5, isMt5Running, listMt5Instances,
+  startMt5Blocker, stopMt5Blocker,
+} from './processManager'
 import {
   getMainWindow, getOverlayWindow, getWidgetWindow, getTimerWindow,
   createOverlayWindow, destroyOverlayWindow,
@@ -26,25 +29,53 @@ import {
 
 // ── Python bridge ─────────────────────────────────────────────────────────────
 
-function runBridge(args: string[]): Promise<unknown> {
+function runBridge(args: string[], terminalPath?: string | null): Promise<unknown> {
   const { pythonPath } = getSettings()
   const scriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts', 'mt5_bridge.py')
     : path.join(__dirname, '../../scripts/mt5_bridge.py')
+  const bridgeArgs = terminalPath ? [...args, '--terminal', terminalPath] : args
 
   return new Promise((resolve) => {
-    execFile(pythonPath, [scriptPath, ...args], { timeout: 10000 }, (err, stdout, stderr) => {
+    execFile(pythonPath, [scriptPath, ...bridgeArgs], { timeout: 10000 }, (err, stdout, stderr) => {
       if (err) { resolve({ error: stderr || err.message }); return }
-      try { resolve(JSON.parse(stdout.trim())) }
+      try {
+        const result: unknown = JSON.parse(stdout.trim())
+        if (terminalPath && Array.isArray(result)) {
+          resolve(result.map(position => ({ ...position, mt5InstancePath: terminalPath })))
+        } else resolve(result)
+      }
       catch { resolve({ error: `Could not parse MT5 response: ${stdout}` }) }
     })
   })
 }
 
+async function runBridgeForRunningInstances(args: string[]): Promise<unknown> {
+  const instances = await listMt5Instances()
+  const terminalPaths = [...new Set(instances.map(instance => instance.executablePath))]
+  if (terminalPaths.length === 0) return []
+
+  const results = await Promise.all(terminalPaths.map(terminalPath => runBridge(args, terminalPath)))
+  const positions: Mt5Position[] = []
+  const errors: string[] = []
+  for (const result of results) {
+    if (Array.isArray(result)) positions.push(...result as Mt5Position[])
+    else if (result && typeof result === 'object' && 'error' in result) {
+      errors.push(String((result as { error: unknown }).error))
+    }
+  }
+  if (positions.length > 0 && errors.length > 0) {
+    console.error('Some MT5 instances could not be polled:', errors.join('; '))
+  }
+  return positions.length || errors.length === 0
+    ? positions
+    : { error: errors.join('; ') }
+}
+
 // ── Background poller ─────────────────────────────────────────────────────────
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let knownTickets = new Map<number, boolean>()
+let knownTickets = new Map<string, boolean>()
 let initialScanDone = false
 let priceStreamSymbol: string | null = null
 
@@ -138,7 +169,7 @@ function startPoller() {
 
       ensurePriceStream(trade)
 
-      const positions = await runBridge(['poll']) as Mt5Position[] | { error: string }
+      const positions = await runBridge(['poll'], trade.mt5InstancePath) as Mt5Position[] | { error: string }
       if ('error' in positions) return
 
       const stillOpen = positions.some(p =>
@@ -151,7 +182,7 @@ function startPoller() {
           'check_closed', '0',
           String(trade.entryPrice), String(trade.stopLoss),
           String(trade.takeProfit), trade.direction, trade.symbol,
-        ]) as Mt5CloseResult | { error: string }
+        ], trade.mt5InstancePath) as Mt5CloseResult | { error: string }
 
         if ('error' in closeResult) return
 
@@ -172,27 +203,28 @@ function startPoller() {
     if (priceStreamSymbol) stopPriceStream()
 
     // ── Not locked: watch for new positions ───────────────────────────────────
-    const result = await runBridge(['poll']) as Mt5Position[] | { error: string }
+    const result = await runBridgeForRunningInstances(['poll']) as Mt5Position[] | { error: string }
     if ('error' in result) return
 
     if (!initialScanDone) {
-      for (const pos of result) knownTickets.set(pos.ticket, pos.stopLoss > 0)
+      for (const pos of result) knownTickets.set(`${pos.mt5InstancePath ?? ''}:${pos.ticket}`, pos.stopLoss > 0)
       initialScanDone = true
       return
     }
 
     for (const pos of result) {
-      const hadStopLoss = knownTickets.get(pos.ticket)
+      const ticketKey = `${pos.mt5InstancePath ?? ''}:${pos.ticket}`
+      const hadStopLoss = knownTickets.get(ticketKey)
       const hasStopLoss = pos.stopLoss > 0
       if (hadStopLoss === undefined || (!hadStopLoss && hasStopLoss)) {
         notifyNewPosition(pos)
       }
-      knownTickets.set(pos.ticket, hasStopLoss)
+      knownTickets.set(ticketKey, hasStopLoss)
     }
 
-    const currentTickets = new Set(result.map(p => p.ticket))
-    for (const ticket of knownTickets.keys()) {
-      if (!currentTickets.has(ticket)) knownTickets.delete(ticket)
+    const currentTickets = new Set(result.map(p => `${p.mt5InstancePath ?? ''}:${p.ticket}`))
+    for (const ticketKey of knownTickets.keys()) {
+      if (!currentTickets.has(ticketKey)) knownTickets.delete(ticketKey)
     }
   }, 5000)
 }
@@ -218,7 +250,14 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
   if (lockStyle === 'fullscreen') destroyOverlayWindow()
   else hideWidgetWindow()
 
-  await launchMt5()
+  const launch = await launchMt5(trade.mt5InstancePath)
+  if (!launch.success) {
+    console.error(launch.message)
+    startMt5Blocker()
+    if (lockStyle === 'fullscreen') createOverlayWindow()
+    else showWidgetWindow()
+    return
+  }
   createTimerWindow(trade.symbol, action)
 
   await new Promise<void>((resolve) => {
@@ -231,7 +270,8 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
   })
 
   destroyTimerWindow()
-  await killMt5()
+  const kill = await killMt5(trade.mt5InstancePath)
+  if (!kill.success) console.error(kill.message)
   startMt5Blocker()
 
   // Restore lock UI
@@ -243,8 +283,10 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
 
 export function setupIpcHandlers() {
 
-  ipcMain.handle(IPC.LOCK_START, async (_e, tradeId: string, scheduledUnlockAt: number | null) =>
-    activateLock(tradeId, scheduledUnlockAt))
+  ipcMain.handle(IPC.LOCK_START, async (_e, tradeId: string, scheduledUnlockAt: number | null) => {
+    const trade = getAllTrades().find(candidate => candidate.id === tradeId)
+    return activateLock(tradeId, scheduledUnlockAt, trade?.mt5InstancePath)
+  })
 
   ipcMain.handle(IPC.LOCK_RELEASE, async (_e, tradeId: string, reason: string, note: string) => {
     const { unlockCountdownSeconds } = getSettings()
@@ -261,7 +303,7 @@ export function setupIpcHandlers() {
     if (!trade) return { success: false, error: 'No active trade' }
 
     // Profit gate: check current P&L before allowing management
-    const tickResult = await runBridge(['tick', trade.symbol]) as { bid: number; ask: number; profit: number | null } | { error: string }
+    const tickResult = await runBridge(['tick', trade.symbol], trade.mt5InstancePath) as { bid: number; ask: number; profit: number | null } | { error: string }
     if (!('error' in tickResult) && tickResult.profit !== null && tickResult.profit <= 0) {
       return { success: false, error: 'Position must be in profit before you can manage it.' }
     }
@@ -294,14 +336,24 @@ export function setupIpcHandlers() {
   })
 
   // MT5 bridge
-  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridge(['positions']))
+  ipcMain.handle(IPC.MT5_FETCH_POSITIONS, ()                   => runBridgeForRunningInstances(['positions']))
   ipcMain.handle(IPC.MT5_FETCH_TICK,      (_e, symbol: string) => runBridge(['tick', symbol]))
   ipcMain.handle(IPC.MT5_POLL_START,      ()                   => { startPoller(); return { success: true } })
   ipcMain.handle(IPC.MT5_POLL_STOP,       ()                   => { stopPoller();  return { success: true } })
 
   // Process
-  ipcMain.handle(IPC.PROCESS_SUSPEND, () => killMt5())
-  ipcMain.handle(IPC.PROCESS_RESUME,  () => launchMt5())
+  ipcMain.handle(IPC.PROCESS_SUSPEND, async () => {
+    stopMt5Blocker()
+    const instances = await listMt5Instances()
+    const result = await killMt5(instances[0]?.executablePath)
+    if (!result.success) clearMt5LockTarget()
+    return result
+  })
+  ipcMain.handle(IPC.PROCESS_RESUME, async () => {
+    const result = await launchMt5()
+    clearMt5LockTarget()
+    return result
+  })
   ipcMain.handle(IPC.PROCESS_STATUS,  () => isMt5Running())
 
   // Kill / launch any app by name or path

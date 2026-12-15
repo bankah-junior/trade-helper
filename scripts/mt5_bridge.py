@@ -32,11 +32,24 @@ except ImportError:
     out({"error": "MetaTrader5 not installed. Run: pip install MetaTrader5"})
     sys.exit(1)
 
+terminal_path = None
+if "--terminal" in sys.argv:
+    terminal_index = sys.argv.index("--terminal")
+    if terminal_index + 1 >= len(sys.argv):
+        out({"error": "--terminal requires an executable path"})
+        sys.exit(1)
+    terminal_path = sys.argv[terminal_index + 1]
+    del sys.argv[terminal_index:terminal_index + 2]
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else "positions"
 
-if not mt5.initialize():
+initialized = mt5.initialize(path=terminal_path) if terminal_path else mt5.initialize()
+if not initialized:
     out({"error": f"Cannot connect to MT5: {mt5.last_error()}. Make sure MT5 is running."})
     sys.exit(1)
+
+terminal_info = mt5.terminal_info()
+terminal_directory = terminal_info.path if terminal_info else None
 
 # ── positions ─────────────────────────────────────────────────────────────────
 if cmd == "positions":
@@ -57,6 +70,7 @@ if cmd == "positions":
             "profit":       p.profit,
             "currentPrice": current,
             "pointSize": info.point if info else None,
+            "terminalPath": terminal_directory,
             "assetClass":   classify_symbol(p.symbol),
         })
     mt5.shutdown()
@@ -92,6 +106,7 @@ elif cmd == "poll":
             "takeProfit": p.tp, "lotSize": p.volume,
             "profit": p.profit, "assetClass": classify_symbol(p.symbol),
             "pointSize": info.point if info else None,
+            "terminalPath": terminal_directory,
         })
     mt5.shutdown()
     out(result)

@@ -68,6 +68,7 @@ export default function DetectionPage() {
       takeProfit: position.takeProfit,
       lotSize: position.lotSize,
       notes: '',
+      mt5InstancePath: position.mt5InstancePath ?? null,
       priceAlertMode: 'none',
       priceAlertValues: [],
       pointSize: position.pointSize ?? null,

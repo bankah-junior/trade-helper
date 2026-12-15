@@ -1,4 +1,4 @@
-import { killMt5, launchMt5, startMt5Blocker, stopMt5Blocker } from './processManager'
+import { clearMt5LockTarget, killMt5, launchMt5, startMt5Blocker, stopMt5Blocker } from './processManager'
 import {
   createOverlayWindow, destroyOverlayWindow,
   createWidgetWindow, destroyWidgetWindow,
@@ -27,12 +27,14 @@ export function getLockState() { return { ...state } }
 
 export async function activateLock(
   tradeId: string,
-  scheduledUnlockAt: number | null
+  scheduledUnlockAt: number | null,
+  mt5InstancePath?: string | null
 ): Promise<{ success: boolean; message: string }> {
   if (state.isLocked) return { success: false, message: 'Already locked.' }
 
   // Layer 1: Kill MT5
-  const kill = await killMt5()
+  const kill = await killMt5(mt5InstancePath)
+  if (!kill.success) return kill
 
   // Kill distraction apps
   const { blockedApps, lockStyle, showWidget } = getSettings()
@@ -101,7 +103,9 @@ export async function releaseLock(
   destroyOverlayWindow()
   destroyWidgetWindow()
 
-  await launchMt5()
+  const launch = await launchMt5()
+  if (!launch.success) console.error(launch.message)
+  clearMt5LockTarget()
 
   const main = getMainWindow()
   if (main) { main.show(); main.focus(); main.webContents.send('lock:released') }

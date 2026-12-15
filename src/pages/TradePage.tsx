@@ -117,6 +117,7 @@ export default function TradePage() {
       takeProfit: src.takeProfit,
       lotSize: src.lotSize,
       notes,
+      mt5InstancePath: src.mt5InstancePath ?? null,
       priceAlertMode,
       priceAlertValues: priceAlertMode !== 'none' ? alertValues : [],
       priceAlertValue: priceAlertMode !== 'none' ? alertValues[0] : null,
@@ -131,13 +132,23 @@ export default function TradePage() {
       unlockedAt: null, unlockReason: null, unlockNote: null, brokeDisc: false,
     }
     setLocking(true)
-    await window.api.saveTrade(trade)
-    await window.api.lockStart(trade.id, trade.unlockScheduledAt)
-    setLocking(false)
-    setPosition(null)
-    setNotes('')
-    setScheduledUnlockAt('')
-    loadActiveTrade()
+    try {
+      await window.api.saveTrade(trade)
+      const result = await window.api.lockStart(trade.id, trade.unlockScheduledAt)
+      if (!result.success) {
+        await window.api.updateTrade(trade.id, { status: 'cancelled' })
+        setError(result.message)
+        return
+      }
+      setPosition(null)
+      setNotes('')
+      setScheduledUnlockAt('')
+      loadActiveTrade()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setLocking(false)
+    }
   }
 
   if (loading) return <div className="page-title">Loading...</div>
