@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Routes, Route, NavLink } from 'react-router-dom'
+import { Routes, Route, NavLink } from 'react-router'
 import { TrendingUp, BookOpen, Settings, BarChart2, Power } from 'lucide-react'
 import TradePage from './pages/TradePage'
 import JournalPage from './pages/JournalPage'
