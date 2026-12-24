@@ -6,6 +6,7 @@ import JournalPage from './pages/JournalPage'
 import StatsPage from './pages/StatsPage'
 import SettingsPage from './pages/SettingsPage'
 import { useTheme } from './hooks/useTheme'
+import { AUTHOR_URL } from '../electron/types'
 import './styles/App.css'
 
 export default function App() {
@@ -79,7 +80,7 @@ export default function App() {
         <div className="sidebar-credit">
           <span>Created by</span>
           <strong>Anthony Bekoe Bankah</strong>
-          <a href="https://x.com/iambankah" target="_blank" rel="noreferrer">@iambankah</a>
+          <a href={AUTHOR_URL} target="_blank" rel="noreferrer">@iambankah</a>
         </div>
 
         <button

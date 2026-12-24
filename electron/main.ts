@@ -3,7 +3,7 @@ import path from 'path'
 import { pathToFileURL } from 'url'
 import { setupIpcHandlers } from './ipc'
 import { getLockState } from './lockManager'
-import { IPC } from './types'
+import { AUTHOR_URL, IPC } from './types'
 import type { Mt5Position, UnlockReason } from './types'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
@@ -80,7 +80,7 @@ function createMainWindow() {
     show: false,
   })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url === 'https://x.com/iambankah') void shell.openExternal(url)
+    if (url === AUTHOR_URL) void shell.openExternal(url)
     return { action: 'deny' }
   })
 

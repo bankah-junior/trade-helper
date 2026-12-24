@@ -1,3 +1,6 @@
+// Must be in normalised form (with the "/" before "?"): the main process compares it exactly
+export const AUTHOR_URL = 'https://anthonybekoebankah.netlify.app/?persona=trade'
+
 export type Direction      = 'BUY' | 'SELL'
 export type AssetClass     = 'commodity' | 'forex' | 'crypto' | 'index' | 'stock'
 export type TradeStatus    = 'active' | 'completed' | 'cancelled'
