@@ -11,10 +11,10 @@ import {
   saveJournal, getAllJournal, deleteJournalEntries,
   getSettings, setSettings,
 } from './db'
-import { activateLock, releaseLock, getLockState, runUnlockCountdown } from './lockManager'
+import { activateLock, releaseLock, resumeLock, getLockState, isLockActive, runUnlockCountdown } from './lockManager'
 import {
   clearMt5LockTarget, killMt5, launchMt5, isMt5Running, listMt5Instances,
-  startMt5Blocker, stopMt5Blocker,
+  launchHiddenMt5, startMt5Blocker, stopMt5Blocker,
 } from './processManager'
 import {
   getMainWindow, getOverlayWindow, getWidgetWindow, getTimerWindow,
@@ -22,7 +22,8 @@ import {
   createWidgetWindow, destroyWidgetWindow,
   showWidgetWindow, hideWidgetWindow,
   createTimerWindow, destroyTimerWindow,
-  createDetectionWindow, closeDetectionWindow,
+  createDetectionWindow, updateDetectionWindow, closeDetectionWindow,
+  createJournalWindow,
   broadcastToOverlays,
   resizeWidgetWindow,
 } from './main'
@@ -31,16 +32,24 @@ const isE2ETest = !app.isPackaged && process.env.TRADE_HELPER_E2E === '1'
 
 // ── Python bridge ─────────────────────────────────────────────────────────────
 
-function runBridge(args: string[], terminalPath?: string | null): Promise<unknown> {
+// The bridge explains failures as JSON on stdout
+function bridgeError(stdout: string): string | null {
+  try {
+    const { error } = JSON.parse(stdout.trim()) as { error?: unknown }
+    return typeof error === 'string' ? error : null
+  } catch { return null }
+}
+
+function runBridge(args: string[], terminalPath?: string | null, timeout = 10_000): Promise<unknown> {
   const { pythonPath } = getSettings()
   const scriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'scripts', 'mt5_bridge.py')
-    : path.join(__dirname, '../../scripts/mt5_bridge.py')
+    : path.join(__dirname, '../scripts/mt5_bridge.py')
   const bridgeArgs = terminalPath ? [...args, '--terminal', terminalPath] : args
 
   return new Promise((resolve) => {
-    execFile(pythonPath, [scriptPath, ...bridgeArgs], { timeout: 10000 }, (err, stdout, stderr) => {
-      if (err) { resolve({ error: stderr || err.message }); return }
+    execFile(pythonPath, [scriptPath, ...bridgeArgs], { timeout }, (err, stdout, stderr) => {
+      if (err) { resolve({ error: bridgeError(stdout) ?? (stderr || err.message) }); return }
       try {
         const result: unknown = JSON.parse(stdout.trim())
         if (terminalPath && Array.isArray(result)) {
@@ -77,7 +86,7 @@ async function runBridgeForRunningInstances(args: string[]): Promise<unknown> {
 // ── Background poller ─────────────────────────────────────────────────────────
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let knownTickets = new Map<string, boolean>()
+let knownTickets = new Map<string, { stopLoss: number; takeProfit: number }>()
 let initialScanDone = false
 let priceStreamSymbol: string | null = null
 
@@ -153,6 +162,57 @@ function ensurePriceStream(trade: Trade) {
   })
 }
 
+// ── Trade check while locked ──────────────────────────────────────────────────
+// Only a running terminal can say whether the trade has closed, so the blocker is
+// paused while MT5 runs hidden. Checks are spaced out to keep MT5 closed otherwise.
+
+const TRADE_CHECK_INTERVAL_MS = 60_000
+const TRADE_CHECK_WAIT_SECONDS = 15      // for the terminal to sync with the broker
+const TRADE_CHECK_TIMEOUT_MS = 40_000    // for the whole check, including MT5 starting
+
+let tradeCheck: { tradeId: string; result: Promise<TradeCheckResult> } | null = null
+let lastTradeCheckAt = 0
+
+type TradeCheckResult = Mt5CloseResult | { error: string }
+
+async function inspectTrade(trade: Trade): Promise<TradeCheckResult> {
+  try {
+    stopMt5Blocker()
+    if (trade.mt5InstancePath) await launchHiddenMt5(trade.mt5InstancePath)
+    return await runBridge([
+      'check_closed', String(trade.ticket ?? 0),
+      String(trade.entryPrice), trade.direction, trade.symbol, String(TRADE_CHECK_WAIT_SECONDS),
+    ], trade.mt5InstancePath, TRADE_CHECK_TIMEOUT_MS) as TradeCheckResult
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    lastTradeCheckAt = Date.now()
+    tradeCheck = null
+    // Leave MT5 alone if the lock was released meanwhile
+    if (isLockActive(trade.id)) startMt5Blocker()
+  }
+}
+
+/** Checks the locked trade, joining a check already under way, and releases the lock if it closed. */
+async function checkLockedTrade(trade: Trade): Promise<TradeCheckResult> {
+  while (tradeCheck && tradeCheck.tradeId !== trade.id) await tradeCheck.result
+  tradeCheck ??= { tradeId: trade.id, result: inspectTrade(trade) }
+  const result = await tradeCheck.result
+
+  // Stay locked unless MT5's deal history confirms the position closed
+  if ('error' in result) {
+    if (isLockActive(trade.id)) console.error('Could not check the locked trade:', result.error)
+  } else if (result.closed === true) {
+    const reason: UnlockReason =
+      result.reason === 'tp_hit' ? 'tp_hit' :
+      result.reason === 'sl_hit' ? 'sl_hit' : 'manual_close'
+    await releaseLock(trade.id, reason, `Auto-detected: ${reason.replace('_', ' ')}`, false, result.profit)
+  }
+  return result
+}
+
+let newPositionPollBusy = false
+
 function startPoller() {
   if (isE2ETest) return
   if (pollTimer) return
@@ -164,65 +224,48 @@ function startPoller() {
 
     // ── While locked: watch for auto-close (SL/TP hit) ───────────────────────
     if (lockState.isLocked && lockState.tradeId) {
-      // Skip while management window is open (MT5 is intentionally live)
-      if (getTimerWindow()) return
-
       const trade = getActiveTrade()
       if (!trade) return
 
       ensurePriceStream(trade)
 
-      const positions = await runBridge(['poll'], trade.mt5InstancePath) as Mt5Position[] | { error: string }
-      if ('error' in positions) return
-
-      const stillOpen = positions.some(p =>
-        p.symbol === trade.symbol &&
-        Math.abs(p.entryPrice - trade.entryPrice) < 0.001
-      )
-
-      if (!stillOpen) {
-        const closeResult = await runBridge([
-          'check_closed', '0',
-          String(trade.entryPrice), String(trade.stopLoss),
-          String(trade.takeProfit), trade.direction, trade.symbol,
-        ], trade.mt5InstancePath) as Mt5CloseResult | { error: string }
-
-        if ('error' in closeResult) return
-
-        const reason: UnlockReason =
-          closeResult.reason === 'tp_hit' ? 'tp_hit' :
-          closeResult.reason === 'sl_hit' ? 'sl_hit' : 'manual_close'
-
-        await releaseLock(trade.id, reason, `Auto-detected: ${reason.replace('_', ' ')}`, false)
-
-        // Notify all overlays and main window
-        broadcastToOverlays(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
-        const main = getMainWindow()
-        if (main) main.webContents.send(IPC.POSITION_AUTO_CLOSED, { reason, profit: closeResult.profit })
-      }
+      const lastCheck = Math.max(lastTradeCheckAt, lockState.lockedAt ?? 0)
+      if (tradeCheck || managementActive || Date.now() - lastCheck < TRADE_CHECK_INTERVAL_MS) return
+      await checkLockedTrade(trade)
       return
     }
 
     if (priceStreamSymbol) stopPriceStream()
 
     // ── Not locked: watch for new positions ───────────────────────────────────
-    const result = await runBridgeForRunningInstances(['poll']) as Mt5Position[] | { error: string }
-    if ('error' in result) return
+    if (newPositionPollBusy) return
+    newPositionPollBusy = true
+    const result = await runBridgeForRunningInstances(['poll'])
+      .catch((error: unknown) => ({ error: String(error) }))
+      .finally(() => { newPositionPollBusy = false }) as Mt5Position[] | { error: string }
+    if ('error' in result || getLockState().isLocked) return
 
     if (!initialScanDone) {
-      for (const pos of result) knownTickets.set(`${pos.mt5InstancePath ?? ''}:${pos.ticket}`, pos.stopLoss > 0)
+      for (const pos of result) knownTickets.set(`${pos.mt5InstancePath ?? ''}:${pos.ticket}`, { stopLoss: pos.stopLoss, takeProfit: pos.takeProfit })
       initialScanDone = true
       return
     }
 
     for (const pos of result) {
       const ticketKey = `${pos.mt5InstancePath ?? ''}:${pos.ticket}`
-      const hadStopLoss = knownTickets.get(ticketKey)
-      const hasStopLoss = pos.stopLoss > 0
-      if (hadStopLoss === undefined || (!hadStopLoss && hasStopLoss)) {
-        notifyNewPosition(pos)
+      const known = knownTickets.get(ticketKey)
+      knownTickets.set(ticketKey, { stopLoss: pos.stopLoss, takeProfit: pos.takeProfit })
+      if (!known) {
+        createDetectionWindow(pos, false)
+        continue
       }
-      knownTickets.set(ticketKey, hasStopLoss)
+      if (pos.stopLoss === known.stopLoss && pos.takeProfit === known.takeProfit) continue
+      if (updateDetectionWindow(pos)) continue
+
+      // Moving an existing stop doesn't reopen the popup, or a trailing stop would do so constantly
+      const stopLossAdded = known.stopLoss <= 0 && pos.stopLoss > 0
+      const takeProfitSet = pos.takeProfit > 0 && pos.takeProfit !== known.takeProfit
+      if (stopLossAdded || takeProfitSet) createDetectionWindow(pos, true)
     }
 
     const currentTickets = new Set(result.map(p => `${p.mt5InstancePath ?? ''}:${p.ticket}`))
@@ -232,10 +275,6 @@ function startPoller() {
   }, 5000)
 }
 
-function notifyNewPosition(pos: Mt5Position) {
-  createDetectionWindow(pos)
-}
-
 function stopPoller() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   knownTickets.clear()
@@ -243,6 +282,15 @@ function stopPoller() {
 }
 
 // ── Management window ─────────────────────────────────────────────────────────
+
+let managementActive = false   // from the request until the window ends
+
+function relock(lockStyle: AppSettings['lockStyle']) {
+  // The blocker closes the terminal; releaseLock stops it
+  startMt5Blocker()
+  if (lockStyle === 'fullscreen') createOverlayWindow()
+  else showWidgetWindow()
+}
 
 async function runManagementWindow(trade: Trade, action: string): Promise<void> {
   const { managementCountdownSeconds, lockStyle } = getSettings()
@@ -256,11 +304,10 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
   const launch = await launchMt5(trade.mt5InstancePath)
   if (!launch.success) {
     console.error(launch.message)
-    startMt5Blocker()
-    if (lockStyle === 'fullscreen') createOverlayWindow()
-    else showWidgetWindow()
+    if (isLockActive(trade.id)) relock(lockStyle)
     return
   }
+  if (!isLockActive(trade.id)) return
   createTimerWindow(trade.symbol, action)
 
   await new Promise<void>((resolve) => {
@@ -268,19 +315,22 @@ async function runManagementWindow(trade: Trade, action: string): Promise<void> 
     const interval = setInterval(() => {
       remaining--
       getTimerWindow()?.webContents.send('management:tick', remaining)
-      if (remaining <= 0) { clearInterval(interval); resolve() }
+      if (remaining <= 0 || !isLockActive(trade.id)) { clearInterval(interval); resolve() }
     }, 1000)
   })
 
   destroyTimerWindow()
-  const kill = await killMt5(trade.mt5InstancePath)
-  if (!kill.success) console.error(kill.message)
-  startMt5Blocker()
-
-  // Restore lock UI
-  if (lockStyle === 'fullscreen') createOverlayWindow()
-  else showWidgetWindow()
+  // The lock may have been released during the window; re-locking then would block MT5 for good
+  if (isLockActive(trade.id)) relock(lockStyle)
 }
+
+// Changing these during a lock would weaken it
+const LOCK_SETTINGS = [
+  'unlockCountdownSeconds', 'managementCountdownSeconds', 'mt5LockScope', 'mt5ProcessName', 'lockStyle',
+] as const satisfies readonly (keyof AppSettings)[]
+
+// Settles once a lock left over from the last run is back in place
+let resumed: Promise<void> = Promise.resolve()
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
 
@@ -294,51 +344,95 @@ export function setupIpcHandlers() {
     return activateLock(tradeId, scheduledUnlockAt, trade?.mt5InstancePath)
   })
 
-  ipcMain.handle(IPC.LOCK_RELEASE, async (_e, tradeId: string, reason: string, note: string) => {
+  ipcMain.handle(IPC.LOCK_RELEASE, async (_e, tradeId: string, reason: string, note: string, brokeDisc: boolean) => {
+    if (isE2ETest) {
+      // The test lock is simulated, so only the journal prompt needs to follow
+      createJournalWindow(tradeId, reason as UnlockReason, null)
+      return { success: true }
+    }
     const { unlockCountdownSeconds } = getSettings()
     // Countdown runs in main process — no window reference needed, fixes the freeze
     await runUnlockCountdown(unlockCountdownSeconds)
-    return releaseLock(tradeId, reason as UnlockReason, note, false)
+    return releaseLock(tradeId, reason as UnlockReason, note, brokeDisc === true)
   })
 
-  ipcMain.handle(IPC.LOCK_STATUS, () => getLockState())
+  ipcMain.handle(IPC.LOCK_STATUS, async () => {
+    if (isE2ETest) return { ...getLockState(), isLocked: getActiveTrade() !== null, autoUnlockTimer: null }
+    await resumed
+    // Timers can't be sent to a window
+    return { ...getLockState(), autoUnlockTimer: null }
+  })
 
   // Management — close overlay, resume MT5, show timer, re-lock when done
   ipcMain.handle(IPC.MANAGEMENT_START, async (_e, action: string) => {
     const trade = getActiveTrade()
     if (!trade) return { success: false, error: 'No active trade' }
 
-    // Profit gate: check current P&L before allowing management
-    const tickResult = await runBridge(['tick', trade.symbol], trade.mt5InstancePath) as { bid: number; ask: number; profit: number | null } | { error: string }
-    if (!('error' in tickResult) && tickResult.profit !== null && tickResult.profit <= 0) {
-      return { success: false, error: 'Position must be in profit before you can manage it.' }
-    }
+    if (managementActive) return { success: false, error: 'MT5 is already being unlocked.' }
+    managementActive = true
+    let started = false
+    try {
+      // Profit gate: MT5 only opens once it has confirmed the trade is in profit
+      const check = await checkLockedTrade(trade)
+      if ('error' in check) return { success: false, error: `Could not check your profit: ${check.error}` }
+      if (check.closed) return { success: false, error: 'This trade has already closed.' }
+      if (!check.open || check.profit === null) {
+        return { success: false, error: 'MT5 could not confirm your profit. Try again in a moment.' }
+      }
+      if (check.profit <= 0) {
+        return { success: false, error: 'Position must be in profit before you can manage it.' }
+      }
+      if (!isLockActive(trade.id)) return { success: false, error: 'This trade is no longer locked.' }
 
-    // Run async — don't await here so IPC returns immediately
-    runManagementWindow(trade, action).catch(console.error)
-    return { success: true }
+      // Run async — don't await here so IPC returns immediately
+      started = true
+      runManagementWindow(trade, action)
+        .catch(console.error)
+        .finally(() => { managementActive = false })
+      return { success: true }
+    } finally {
+      if (!started) managementActive = false
+    }
   })
 
   // Trades
   ipcMain.handle(IPC.TRADE_SAVE,       (_e, t: Trade)                     => { saveTrade(t); return { success: true } })
   ipcMain.handle(IPC.TRADE_GET_ACTIVE, ()                                  => getActiveTrade())
   ipcMain.handle(IPC.TRADE_GET_ALL,    ()                                  => getAllTrades())
-  ipcMain.handle(IPC.TRADE_UPDATE,     (_e, id: string, p: Partial<Trade>) => { updateTrade(id, p); return { success: true } })
+  ipcMain.handle(IPC.TRADE_UPDATE,     (_e, id: string, p: Partial<Trade>) => {
+    // Only releasing the lock may finish a trade that is locked
+    if (p.status && isLockActive(id)) return { success: false }
+    updateTrade(id, p)
+    return { success: true }
+  })
 
   // Journal
-  ipcMain.handle(IPC.JOURNAL_SAVE,    (_e, e: JournalEntry) => { saveJournal(e); return { success: true } })
+  ipcMain.handle(IPC.JOURNAL_SAVE,    (_e, e: JournalEntry) => {
+    saveJournal(e)
+    getMainWindow()?.webContents.send(IPC.JOURNAL_SAVED)
+    return { success: true }
+  })
+  ipcMain.handle(IPC.JOURNAL_OPEN,    (_e, tradeId: string) => { createJournalWindow(tradeId, null, null); return { success: true } })
   ipcMain.handle(IPC.JOURNAL_GET_ALL, ()                    => getAllJournal())
   ipcMain.handle(IPC.JOURNAL_DELETE,  (_e, ids: string[])   => { deleteJournalEntries(ids); return { success: true } })
 
   // Settings
   ipcMain.handle(IPC.SETTINGS_GET, ()                            => getSettings())
   ipcMain.handle(IPC.SETTINGS_SET, (_e, p: Partial<AppSettings>) => {
-    setSettings(p)
+    const patch = { ...p }
+    let message: string | undefined
+    if (getLockState().isLocked) {
+      const current = getSettings()
+      const held = LOCK_SETTINGS.filter(key => key in patch && patch[key] !== current[key])
+      if (held.length) message = 'Lock settings stay as they are until the current lock ends.'
+      for (const key of held) delete patch[key]
+    }
+    setSettings(patch)
     if (p.theme) {
       getMainWindow()?.webContents.send(IPC.THEME_CHANGED, p.theme)
       broadcastToOverlays(IPC.THEME_CHANGED, p.theme)
     }
-    return { success: true }
+    return { success: true, message }
   })
 
   // MT5 bridge
@@ -357,7 +451,9 @@ export function setupIpcHandlers() {
         mt5InstancePath: 'C:\\TestBroker\\terminal64.exe',
         assetClass: 'forex',
       } satisfies Mt5Position]
-    : runBridgeForRunningInstances(['positions']))
+    : process.platform === 'darwin'
+      ? { error: 'MT5 import and locking need Windows. They are not available on macOS.' }
+      : runBridgeForRunningInstances(['positions']))
   ipcMain.handle(IPC.MT5_FETCH_TICK,      (_e, symbol: string) => runBridge(['tick', symbol]))
   ipcMain.handle(IPC.MT5_POLL_START,      ()                   => { startPoller(); return { success: true } })
   ipcMain.handle(IPC.MT5_POLL_STOP,       ()                   => { stopPoller();  return { success: true } })
@@ -418,5 +514,6 @@ export function setupIpcHandlers() {
   // Quit
   ipcMain.handle('app:quit', () => app.quit())
 
+  if (!isE2ETest) resumed = resumeLock().catch(error => console.error('Could not resume the lock:', error))
   startPoller()
 }

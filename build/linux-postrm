@@ -1,18 +1,13 @@
 #!/bin/sh
 # Runs after the package is removed (not on upgrade).
-# Removes the Trade Helper user data for all users who have it.
+# Deletes trade journals and settings only on "purge", which asks for that explicitly.
+# A plain "remove" keeps them.
 
-if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
-  # Find all home directories and remove Trade Helper data
-  for dir in /home/*; do
-    dataPath="$dir/.config/Trade Helper"
+if [ "$1" = "purge" ]; then
+  for home in /home/* /root; do
+    dataPath="$home/.config/trade-helper"
     if [ -d "$dataPath" ]; then
       rm -rf "$dataPath"
     fi
   done
-
-  # Also root
-  if [ -d "/root/.config/Trade Helper" ]; then
-    rm -rf "/root/.config/Trade Helper"
-  fi
 fi

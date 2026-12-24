@@ -17,6 +17,8 @@ const execFileAsync = promisify(execFile)
 let lockTarget: Mt5LockTarget | null = null
 let blockerTimer: ReturnType<typeof setInterval> | null = null
 let blockerBusy = false
+// True while a terminal started for a background trade check may still be running
+let hiddenTerminal = false
 
 function processBaseName(processName: string): string {
   return processName.replace(/^.*[\\/]/, '')
@@ -118,7 +120,15 @@ async function createLockTarget(instancePath?: string | null): Promise<Mt5LockTa
 }
 
 export async function killMt5(instancePath?: string | null): Promise<{ success: boolean; message: string }> {
-  const target = await createLockTarget(instancePath)
+  let target: Mt5LockTarget | null
+  try {
+    target = await createLockTarget(instancePath)
+  } catch (error) {
+    return {
+      success: false,
+      message: `Could not check for running MT5 terminals: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
   if (!target) {
     return {
       success: false,
@@ -126,10 +136,19 @@ export async function killMt5(instancePath?: string | null): Promise<{ success: 
     }
   }
 
-  const processes = await listMt5Instances(target.processName)
-  const result = await terminateProcesses(selectMt5Instances(processes, target))
-  if (!result.success) lockTarget = null
-  return result
+  try {
+    const processes = await listMt5Instances(target.processName)
+    const result = await terminateProcesses(selectMt5Instances(processes, target))
+    if (!result.success) lockTarget = null
+    return result
+  } catch (error) {
+    // Forget the target, or the next lock would act on this trade's terminal
+    lockTarget = null
+    return {
+      success: false,
+      message: `Could not check for running MT5 terminals: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
 }
 
 async function enforceMt5Blocker(): Promise<void> {
@@ -137,9 +156,12 @@ async function enforceMt5Blocker(): Promise<void> {
   blockerBusy = true
   try {
     const processes = await listMt5Instances(lockTarget.processName)
+    // The blocker may have been paused or stopped during the scan
+    if (!blockerTimer || !lockTarget) return
     const targets = selectMt5Instances(processes, lockTarget)
     const result = await terminateProcesses(targets)
-    if (!result.success) console.error(result.message)
+    if (result.success) hiddenTerminal = false
+    else console.error(result.message)
   } catch (error) {
     console.error('Could not inspect MT5 processes while lock is active:', error)
   } finally {
@@ -154,6 +176,7 @@ export function startMt5Blocker() {
     return
   }
   blockerTimer = setInterval(() => { void enforceMt5Blocker() }, 1000)
+  void enforceMt5Blocker()
 }
 
 export function stopMt5Blocker() {
@@ -210,9 +233,9 @@ export async function getMt5DisplayBounds(instancePath?: string | null): Promise
   }
 }
 
-function launchProcess(executablePath: string): Promise<void> {
+function launchProcess(executablePath: string, hidden = false): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executablePath, [], { detached: true, stdio: 'ignore' })
+    const child = spawn(executablePath, [], { detached: true, stdio: 'ignore', windowsHide: hidden })
     child.once('error', reject)
     child.once('spawn', () => {
       child.unref()
@@ -248,8 +271,28 @@ async function fallbackLaunchCandidates(): Promise<string[]> {
   return [...new Set(candidates)]
 }
 
+/** Starts the trade's terminal without showing it, so its trade can be checked during a lock. */
+export async function launchHiddenMt5(instancePath: string): Promise<void> {
+  hiddenTerminal = true
+  await launchProcess(instancePath, true)
+}
+
+// Launching MT5 again would only hand over to the hidden terminal, so close it first
+async function closeHiddenTerminal(target: Mt5LockTarget): Promise<void> {
+  if (!hiddenTerminal) return
+  hiddenTerminal = false
+  try {
+    const processes = await listMt5Instances(target.processName)
+    const result = await terminateProcesses(selectMt5Instances(processes, target))
+    if (!result.success) console.error(result.message)
+  } catch (error) {
+    console.error('Could not close the hidden MT5 terminal:', error)
+  }
+}
+
 export async function launchMt5(instancePath?: string | null): Promise<{ success: boolean; message: string }> {
   const target = lockTarget ?? await createLockTarget(instancePath)
+  if (target) await closeHiddenTerminal(target)
   const targetPaths = target?.scope === 'trade-instance'
     ? target.restorePaths
     : target?.restorePaths ?? []

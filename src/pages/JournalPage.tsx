@@ -21,7 +21,10 @@ export default function JournalPage() {
   const [discipline, setDiscipline] = useState<DisciplineFilter>('all')
   const [search, setSearch]         = useState('')
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    return window.api.onJournalSaved(load)
+  }, [])
 
   async function load() {
     setLoading(true)
@@ -221,6 +224,13 @@ function JournalCard({ trade, journal, selected, onSelect, onDelete }: {
             <Mini label="R:R"   value={trade.stopLoss > 0 && trade.takeProfit > 0
               ? `1:${riskReward(trade.entryPrice, trade.stopLoss, trade.takeProfit)}` : '—'} />
           </div>
+
+          {!journal && trade.status === 'completed' && (
+            <button className="btn btn-ghost" onClick={() => window.api.openJournal(trade.id)}
+              style={{ marginTop:12, padding:'6px 12px', fontSize:12 }}>
+              Add journal entry
+            </button>
+          )}
 
           {/* Expanded: notes + reflection */}
           {expanded && (

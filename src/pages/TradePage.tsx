@@ -8,6 +8,7 @@ import { getPriceAlertTargets } from '../../electron/priceAlert'
 
 export default function TradePage() {
   const [activeTrade, setActiveTrade] = useState<Trade | null>(null)
+  const [lockLive, setLockLive] = useState(false)   // false when a saved lock isn't being enforced
   const [loading, setLoading] = useState(true)
 
   // Fetched position state (auto-fill source)
@@ -42,7 +43,9 @@ export default function TradePage() {
 
   async function loadActiveTrade() {
     setLoading(true)
-    setActiveTrade(await window.api.getActiveTrade())
+    const [trade, status] = await Promise.all([window.api.getActiveTrade(), window.api.lockStatus()])
+    setActiveTrade(trade)
+    setLockLive(status.isLocked)
     setLoading(false)
   }
 
@@ -106,9 +109,16 @@ export default function TradePage() {
       return
     }
 
+    const unlockAt = scheduledUnlockAt ? new Date(scheduledUnlockAt).getTime() : null
+    if (unlockAt !== null && unlockAt <= Date.now()) {
+      setError('The auto-unlock time has already passed. Choose a later time or leave it blank.')
+      return
+    }
+
     setError('')
     const trade: Trade = {
       id: generateId(),
+      ticket: src.ticket,
       symbol: src.symbol,
       assetClass: src.assetClass,
       direction: src.direction,
@@ -121,6 +131,7 @@ export default function TradePage() {
       priceAlertMode,
       priceAlertValues: priceAlertMode !== 'none' ? alertValues : [],
       priceAlertValue: priceAlertMode !== 'none' ? alertValues[0] : null,
+      priceAlertReference: src.currentPrice,
       pointSize: src.pointSize,
       priceAlertTriggered: false,
       priceAlertTriggeredPrice: null,
@@ -128,7 +139,7 @@ export default function TradePage() {
       status: 'active',
       createdAt: Date.now(),
       lockedAt: Date.now(),
-      unlockScheduledAt: scheduledUnlockAt ? new Date(scheduledUnlockAt).getTime() : null,
+      unlockScheduledAt: unlockAt,
       unlockedAt: null, unlockReason: null, unlockNote: null, brokeDisc: false,
     }
     setLocking(true)
@@ -164,7 +175,9 @@ export default function TradePage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 26, fontWeight: 800 }}>{activeTrade.symbol}</span>
               <span className={`badge badge-${activeTrade.direction.toLowerCase()}`}>{activeTrade.direction}</span>
-              <span className="badge badge-active">LOCKED</span>
+              {lockLive
+                ? <span className="badge badge-active">LOCKED</span>
+                : <span className="badge badge-broke">LOCK NOT RUNNING</span>}
             </div>
             <Lock size={26} color="#3b82f6" />
           </div>
@@ -181,15 +194,17 @@ export default function TradePage() {
             </div>
           )}
           <p style={{ marginTop:14, color:'#64748b', fontSize:13, fontStyle:'italic' }}>
-            🔒 MT5 is killed. The relaunch blocker is active. Trust your plan.
+            {lockLive
+              ? '🔒 MT5 is killed. The relaunch blocker is active. Trust your plan.'
+              : '⚠️ This lock could not be restarted, so MT5 is not blocked. Clear it, then lock the trade again if it is still open.'}
           </p>
           <div style={{ display:'flex', gap:8, marginTop:12 }}>
-            <button
+            {lockLive && <button
               onClick={() => window.api.widgetShow()}
               style={{ background:'transparent', border:'1px solid var(--border)', borderRadius:8, padding:'7px 14px', color:'var(--text-muted)', fontSize:12, cursor:'pointer' }}>
               Show widget
-            </button>
-            <button
+            </button>}
+            {!lockLive && <button
               onClick={async () => {
                 if (window.confirm('Clear this lock? Only do this if the trade is already closed.')) {
                   await window.api.updateTrade(activeTrade.id, { status: 'completed', unlockedAt: Date.now(), unlockReason: 'manual_close', unlockNote: 'Cleared stale lock', brokeDisc: false })
@@ -198,7 +213,7 @@ export default function TradePage() {
               }}
               style={{ background:'transparent', border:'1px solid var(--border)', borderRadius:8, padding:'7px 14px', color:'var(--text-muted)', fontSize:12, cursor:'pointer' }}>
               Clear stale lock
-            </button>
+            </button>}
           </div>
         </div>
       ) : (

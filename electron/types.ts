@@ -8,6 +8,7 @@ export type Mt5LockScope = 'trade-instance' | 'all-instances'
 
 export interface Trade {
   id: string
+  ticket?: number | null   // MT5 position ticket; missing on trades saved by older versions
   symbol: string
   assetClass: AssetClass
   direction: Direction
@@ -20,6 +21,7 @@ export interface Trade {
   priceAlertMode: PriceAlertMode
   priceAlertValues?: number[]
   priceAlertValue?: number | null
+  priceAlertReference?: number | null   // price when the alert was set; decides its direction
   pointSize?: number | null
   priceAlertTriggered?: boolean
   priceAlertTriggeredPrice?: number | null
@@ -86,9 +88,10 @@ export interface Mt5Tick {
 
 // Result from the 'check_closed' bridge command
 export interface Mt5CloseResult {
-  closed: boolean
+  closed: boolean                              // the deal history confirms a full close
+  open: boolean                                // the position was found open; neither = unknown
   reason: 'tp_hit' | 'sl_hit' | 'unknown' | null
-  profit: number | null
+  profit: number | null                        // realised when closed, floating when open
 }
 
 export const IPC = {
@@ -104,6 +107,8 @@ export const IPC = {
   JOURNAL_SAVE:    'journal:save',
   JOURNAL_GET_ALL: 'journal:get-all',
   JOURNAL_DELETE:  'journal:delete',
+  JOURNAL_OPEN:    'journal:open',
+  JOURNAL_SAVED:   'journal:saved',
 
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
@@ -131,7 +136,6 @@ export const IPC = {
 
   // main → renderer push events
   NEW_POSITION_DETECTED: 'mt5:new-position',
-  POSITION_AUTO_CLOSED:  'mt5:auto-closed',
 
   // Widget
   WIDGET_SHOW: 'widget:show',

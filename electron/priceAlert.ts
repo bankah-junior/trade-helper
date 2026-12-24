@@ -1,7 +1,7 @@
 import type { PriceAlertMode, Trade } from './types'
 
 type PriceAlertSettings = Pick<Trade, 'entryPrice' | 'direction' | 'priceAlertMode'> &
-  Partial<Pick<Trade, 'priceAlertValues' | 'priceAlertValue' | 'pointSize'>>
+  Partial<Pick<Trade, 'priceAlertValues' | 'priceAlertValue' | 'priceAlertReference' | 'pointSize'>>
 
 export const DEFAULT_PRICE_SYMBOL_MAPPINGS: Record<string, string> = {
   GOLD: 'XAUUSD',
@@ -59,7 +59,12 @@ export function hasReachedPriceAlert(
   target: number,
 ): boolean {
   if (!Number.isFinite(price)) return false
-  return target >= trade.entryPrice ? price >= target : price <= target
+  // A price level can lie between entry and the current price, so compare with where
+  // the price was when the alert was set. Points are always measured from entry.
+  const start = trade.priceAlertMode === 'price' && trade.priceAlertReference
+    ? trade.priceAlertReference
+    : trade.entryPrice
+  return target >= start ? price >= target : price <= target
 }
 
 export function isPriceAlertMode(mode: PriceAlertMode | undefined): mode is 'price' | 'points' {

@@ -7,9 +7,12 @@ import './DetectionPage.css'
 
 const ASSET_CLASSES: AssetClass[] = ['commodity', 'forex', 'crypto', 'index', 'stock']
 
+function readQuery(name: string): string | null {
+  return new URLSearchParams(window.location.hash.split('?')[1] ?? '').get(name)
+}
+
 function readDetectedPosition(): { position: Mt5Position | null; error: string } {
-  const query = window.location.hash.split('?')[1] ?? ''
-  const serialized = new URLSearchParams(query).get('position')
+  const serialized = readQuery('position')
   if (!serialized) return { position: null, error: 'The detected trade details are missing.' }
 
   try {
@@ -38,7 +41,8 @@ function readDetectedPosition(): { position: Mt5Position | null; error: string }
 
 export default function DetectionPage() {
   useWindowTheme()
-  const [detected] = useState(readDetectedPosition)
+  const [detected, setDetected] = useState(readDetectedPosition)
+  const [updated, setUpdated] = useState(() => readQuery('updated') === '1')
   const [locking, setLocking] = useState(false)
   const [error, setError] = useState(detected.error)
 
@@ -46,6 +50,13 @@ export default function DetectionPage() {
     document.body.setAttribute('data-window', 'detection')
     return () => document.body.removeAttribute('data-window')
   }, [])
+
+  // SL or TP changed in MT5 while this popup was open
+  useEffect(() => window.api.onNewPosition(position => {
+    setDetected({ position, error: '' })
+    setUpdated(true)
+    setError('')
+  }), [])
 
   async function lockTrade() {
     const position = detected.position
@@ -60,6 +71,7 @@ export default function DetectionPage() {
     const now = Date.now()
     const trade: Trade = {
       id: generateId(),
+      ticket: position.ticket,
       symbol: position.symbol,
       assetClass: position.assetClass,
       direction: position.direction,
@@ -109,7 +121,7 @@ export default function DetectionPage() {
       <header className="detection-header">
         <div className="detection-heading">
           <span className="detection-indicator" />
-          <span>New position detected</span>
+          <span>{updated ? 'Position updated' : 'New position detected'}</span>
         </div>
         <button className="detection-dismiss-icon" onClick={() => window.api.detectionClose()} aria-label="Dismiss">
           <X size={15} />

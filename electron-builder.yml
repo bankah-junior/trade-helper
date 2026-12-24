@@ -42,14 +42,6 @@ nsis:
 portable:
   artifactName: Trade-Helper-${version}-Portable.${ext}
 
-mac:
-  icon: build/icon.png
-  category: public.app-category.finance
-  identity: null
-  target:
-    - target: dmg
-      arch: [x64, arm64]
-
 linux:
   icon: build/icon.png
   category: Finance

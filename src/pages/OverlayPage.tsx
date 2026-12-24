@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { Lock, Settings2, X, CheckCircle2, AlertTriangle } from 'lucide-react'
-import type { Trade } from '../../electron/types'
+import { Lock, Settings2, X } from 'lucide-react'
+import type { AppSettings, PriceAlertEvent, Trade } from '../../electron/types'
 import { formatDuration } from '../utils'
 import { useWindowTheme } from '../hooks/useTheme'
 import './OverlayPage.css'
@@ -18,7 +18,7 @@ const QUOTES = [
   "The trend is your friend until the end.",
 ]
 
-type Step = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
+type Step = 'idle' | 'manage' | 'close' | 'countdown'
 
 export default function OverlayPage() {
   useWindowTheme()
@@ -27,15 +27,14 @@ export default function OverlayPage() {
   const [quote]             = useState(() => QUOTES[Math.floor(Math.random() * QUOTES.length)])
   const [step, setStep]     = useState<Step>('idle')
 
+  const [settings, setSettings]           = useState<AppSettings | null>(null)
+  const [priceAlerts, setPriceAlerts]     = useState<PriceAlertEvent[]>([])
   const [manageAction, setManageAction]   = useState('')
+  const [checking, setChecking]           = useState(false)
   const [managingError, setManagingError] = useState('')
   const [closeNote, setCloseNote]         = useState('')
+  const [emotional, setEmotional]         = useState<boolean | null>(null)
   const [countdown, setCountdown]         = useState(0)
-  const [outcome, setOutcome]             = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
-  const [pnl, setPnl]                     = useState('')
-  const [reflection, setReflection]       = useState('')
-  const [autoCloseReason, setAutoCloseReason] = useState('')
-  const [autoCloseProfit, setAutoCloseProfit] = useState<number | null>(null)
 
   useEffect(() => {
     document.body.setAttribute('data-window', 'overlay')
@@ -43,14 +42,16 @@ export default function OverlayPage() {
   }, [])
 
   useEffect(() => {
-    window.api.getActiveTrade().then(setTrade)
-    const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
-    const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
-      setAutoCloseReason(reason)
-      setAutoCloseProfit(profit)
-      setStep('auto-closed')
+    window.api.getActiveTrade().then(active => {
+      setTrade(active)
+      setPriceAlerts(active?.priceAlertEvents ?? [])
     })
-    return () => { offCountdown(); offAutoClose() }
+    window.api.getSettings().then(setSettings)
+    const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
+    const offPriceAlert = window.api.onPriceAlert(event => {
+      setPriceAlerts(alerts => alerts.some(alert => alert.target === event.target) ? alerts : [...alerts, event])
+    })
+    return () => { offCountdown(); offPriceAlert() }
   }, [])
 
   useEffect(() => {
@@ -60,26 +61,19 @@ export default function OverlayPage() {
   }, [trade])
 
   async function startManagement() {
-    if (!manageAction) return
+    if (!manageAction || checking) return
     setManagingError('')
-    const result = await window.api.managementStart(manageAction)
+    setChecking(true)
+    const result = await window.api.managementStart(manageAction).finally(() => setChecking(false))
     if (!result.success) { setManagingError(result.error ?? 'Could not start management.'); return }
     setStep('idle'); setManageAction('')
   }
 
   async function confirmClose() {
-    if (!trade || closeNote.trim().length < 20) return
+    if (!trade || emotional === null || closeNote.trim().length < 20) return
     setStep('countdown')
-    await window.api.lockRelease(trade.id, 'manual_close', closeNote)
-    setStep('journal')
-  }
-
-  async function submitJournal() {
-    if (!trade) return
-    await window.api.saveJournal({
-      id: `${trade.id}-journal`, tradeId: trade.id,
-      outcome, pnl: pnl ? Number(pnl) : null, reflection, createdAt: Date.now(),
-    })
+    // Releasing closes this window; the journal opens in its own
+    await window.api.lockRelease(trade.id, 'manual_close', closeNote, emotional)
   }
 
   if (!trade) return (
@@ -118,7 +112,13 @@ export default function OverlayPage() {
               </span>
             </div>
 
-            <p className="ov-quote">"{quote}"</p>
+            {settings?.motivationalQuotes && <p className="ov-quote">"{quote}"</p>}
+
+            {priceAlerts.map(alert => (
+              <p key={alert.target} role="alert" className="ov-price-alert">
+                Price target reached: {alert.price} (target {alert.target})
+              </p>
+            ))}
 
             {trade.notes && (
               <div className="ov-plan">
@@ -146,7 +146,7 @@ export default function OverlayPage() {
           <div className="ov-modal">
             <h2 className="ov-modal-title">Position Management</h2>
             <p className="ov-modal-sub">
-              MT5 unlocks for <strong>30 seconds</strong>. The overlay closes and a timer appears in the corner. It re-locks when time is up.
+              MT5 unlocks for <strong>{settings?.managementCountdownSeconds ?? 30} seconds</strong> once it confirms you are in profit, which can take up to a minute. The overlay closes and a timer appears in the corner. It re-locks when time is up.
             </p>
 
             {managingError && (
@@ -175,9 +175,9 @@ export default function OverlayPage() {
               <button className="ov-btn ov-btn--ghost" onClick={() => { setStep('idle'); setManageAction(''); setManagingError('') }}>
                 Cancel
               </button>
-              <button className={`ov-btn ov-btn--primary${!manageAction ? ' disabled' : ''}`}
-                onClick={startManagement} disabled={!manageAction}>
-                Unlock MT5
+              <button className={`ov-btn ov-btn--primary${!manageAction || checking ? ' disabled' : ''}`}
+                onClick={startManagement} disabled={!manageAction || checking}>
+                {checking ? 'Checking profit…' : 'Unlock MT5'}
               </button>
             </div>
           </div>
@@ -191,7 +191,22 @@ export default function OverlayPage() {
             <h2 className="ov-modal-title">Close the Trade</h2>
             <p className="ov-modal-sub">Write your reason. No reason, no exit.</p>
 
-            <label className="ov-field-label">Why are you closing? *</label>
+            <label className="ov-field-label">What kind of exit is this? *</label>
+            <div className="ov-exit-row">
+              <button className={`ov-exit-btn${emotional === false ? ' selected' : ''}`}
+                aria-pressed={emotional === false} onClick={() => setEmotional(false)}>
+                📋 Planned exit
+              </button>
+              <button className={`ov-exit-btn ov-exit-btn--emotional${emotional === true ? ' selected' : ''}`}
+                aria-pressed={emotional === true} onClick={() => setEmotional(true)}>
+                😰 Fear / emotion
+              </button>
+            </div>
+            {emotional && (
+              <p className="ov-hint-warn">This will be logged as a discipline break.</p>
+            )}
+
+            <label className="ov-field-label" style={{ marginTop: 14 }}>Why are you closing? *</label>
             <textarea className="ov-textarea"
               placeholder="e.g. Setup invalidated — price broke key structure level. Not fear-based."
               value={closeNote} onChange={e => setCloseNote(e.target.value)} />
@@ -201,11 +216,11 @@ export default function OverlayPage() {
             )}
 
             <div className="ov-modal-actions">
-              <button className="ov-btn ov-btn--ghost" onClick={() => { setStep('idle'); setCloseNote('') }}>
+              <button className="ov-btn ov-btn--ghost" onClick={() => { setStep('idle'); setCloseNote(''); setEmotional(null) }}>
                 Cancel
               </button>
-              <button className={`ov-btn ov-btn--danger${closeNote.trim().length < 20 ? ' disabled' : ''}`}
-                onClick={confirmClose} disabled={closeNote.trim().length < 20}>
+              <button className={`ov-btn ov-btn--danger${emotional === null || closeNote.trim().length < 20 ? ' disabled' : ''}`}
+                onClick={confirmClose} disabled={emotional === null || closeNote.trim().length < 20}>
                 Confirm Close
               </button>
             </div>
@@ -220,67 +235,6 @@ export default function OverlayPage() {
             <div className="ov-countdown">{countdown}</div>
             <h2 className="ov-modal-title">Cooling off period</h2>
             <p className="ov-modal-sub">Last chance to reconsider.</p>
-          </div>
-        </div>
-      )}
-
-      {/* ══ AUTO-CLOSED ════════════════════════════════════════════════════════ */}
-      {step === 'auto-closed' && (
-        <div className="ov-modal-wrap">
-          <div className="ov-modal" style={{ textAlign: 'center' }}>
-            <CheckCircle2 size={56}
-              color={autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444'}
-              style={{ margin: '0 auto 20px' }} />
-            <h2 className="ov-modal-title" style={{ color: autoCloseReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
-              {autoCloseReason === 'tp_hit' ? '🎯 Take Profit Hit!' : '🛑 Stop Loss Hit'}
-            </h2>
-            <p className="ov-modal-sub" style={{ marginBottom: 8 }}>
-              {autoCloseReason === 'tp_hit'
-                ? "You let the trade run to its target. That's discipline."
-                : 'Your risk was managed. The stop did its job.'}
-            </p>
-            {autoCloseProfit !== null && (
-              <div className="ov-auto-pnl" style={{ color: autoCloseProfit >= 0 ? '#22c55e' : '#ef4444' }}>
-                {autoCloseProfit >= 0 ? '+' : ''}{autoCloseProfit.toFixed(2)}
-              </div>
-            )}
-            <button className="ov-btn ov-btn--primary" style={{ marginTop: 24, width: '100%' }}
-              onClick={() => setStep('journal')}>
-              Journal this trade
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ══ JOURNAL ════════════════════════════════════════════════════════════ */}
-      {step === 'journal' && (
-        <div className="ov-modal-wrap">
-          <div className="ov-modal">
-            <h2 className="ov-modal-title">Quick Journal</h2>
-            <p className="ov-modal-sub">30 seconds. Future you will thank you.</p>
-
-            <label className="ov-field-label">Outcome</label>
-            <div className="ov-outcome-row">
-              {(['win','loss','breakeven','unknown'] as const).map(o => (
-                <button key={o} onClick={() => setOutcome(o)}
-                  className={`ov-outcome-btn ov-outcome-btn--${o}${outcome === o ? ' selected' : ''}`}>
-                  {o.toUpperCase()}
-                </button>
-              ))}
-            </div>
-
-            <label className="ov-field-label" style={{ marginTop: 14 }}>P&amp;L (optional)</label>
-            <input type="number" className="ov-input" placeholder="e.g. 45.20"
-              value={pnl} onChange={e => setPnl(e.target.value)} />
-
-            <label className="ov-field-label" style={{ marginTop: 14 }}>Reflection</label>
-            <textarea className="ov-textarea" placeholder="What did you learn? Did you follow your plan?"
-              value={reflection} onChange={e => setReflection(e.target.value)} />
-
-            <button className="ov-btn ov-btn--primary" style={{ marginTop: 20, width: '100%' }}
-              onClick={submitJournal}>
-              Save &amp; Close
-            </button>
           </div>
         </div>
       )}

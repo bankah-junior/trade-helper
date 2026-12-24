@@ -104,4 +104,75 @@ describe('persistent app data', () => {
     })
     expect(database.getSettings().managementCountdownSeconds).toBeGreaterThan(0)
   })
+
+  it.each([
+    [0, 10], [-5, 10], [9999, 300], [45.4, 45], [Number.NaN, 60], ['60', 60],
+  ])('limits the unlock countdown (%s becomes %s)', (saved, expected) => {
+    database.setSettings({ unlockCountdownSeconds: saved as number })
+    expect(database.getSettings().unlockCountdownSeconds).toBe(expected)
+  })
+
+  it('applies limits to settings saved by older versions', () => {
+    fs.writeFileSync(
+      path.join(userDataPath, 'trade-helper.json'),
+      JSON.stringify({ settings: { unlockCountdownSeconds: 0, managementCountdownSeconds: 5000 } }),
+    )
+    expect(database.getSettings()).toMatchObject({ unlockCountdownSeconds: 10, managementCountdownSeconds: 120 })
+  })
+
+  describe('when the data file is damaged', () => {
+    const file = () => path.join(userDataPath, 'trade-helper.json')
+    const damagedCopies = () => fs.readdirSync(userDataPath).filter(name => name.includes('.damaged-'))
+
+    beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
+    afterEach(() => { vi.restoreAllMocks() })
+
+    it.each(['{"trades": [{"id": "tra', '', 'null', '{"trades": {}}'])(
+      'restores the last good copy and keeps the damaged file (%j)', damaged => {
+        database.saveTrade(sampleTrade)
+        database.setSettings({ theme: 'light' })
+        fs.writeFileSync(file(), damaged)
+
+        database.setSettings({ theme: 'dark' })
+
+        expect(database.getAllTrades()).toEqual([sampleTrade])
+        expect(database.getSettings().theme).toBe('dark')
+        expect(damagedCopies()).toHaveLength(1)
+        expect(fs.readFileSync(path.join(userDataPath, damagedCopies()[0]), 'utf-8')).toBe(damaged)
+      })
+
+    it('keeps the damaged file when there is no backup', () => {
+      fs.writeFileSync(file(), '{"trades": [')
+
+      expect(database.getAllTrades()).toEqual([])
+      database.saveTrade(sampleTrade)
+
+      expect(database.getAllTrades()).toEqual([sampleTrade])
+      expect(fs.readFileSync(path.join(userDataPath, damagedCopies()[0]), 'utf-8')).toBe('{"trades": [')
+    })
+  })
+
+  it('refuses to save over a data file it cannot read', () => {
+    // Reading a directory fails with an error other than "not found"
+    fs.mkdirSync(path.join(userDataPath, 'trade-helper.json'))
+
+    expect(() => database.saveTrade(sampleTrade)).toThrow()
+  })
+
+  it('starts fresh, ignoring the backup, when the data file was deleted', () => {
+    database.saveTrade(sampleTrade)
+    database.setSettings({ theme: 'light' })
+    fs.rmSync(path.join(userDataPath, 'trade-helper.json'))
+
+    expect(database.getAllTrades()).toEqual([])
+  })
+
+  it('removes deleted trades from the backup too', () => {
+    database.saveTrade(sampleTrade)
+    database.deleteJournalEntries([sampleTrade.id])
+
+    for (const name of fs.readdirSync(userDataPath)) {
+      expect(fs.readFileSync(path.join(userDataPath, name), 'utf-8')).not.toContain(sampleTrade.id)
+    }
+  })
 })

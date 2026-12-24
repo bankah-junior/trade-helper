@@ -1,11 +1,14 @@
-import { app, BrowserWindow, Tray, Menu, nativeImage, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Tray, Menu, nativeImage, screen, shell } from 'electron'
 import path from 'path'
+import { pathToFileURL } from 'url'
 import { setupIpcHandlers } from './ipc'
-import { getMt5DisplayBounds } from './processManager'
-import type { Mt5Position } from './types'
+import { getLockState } from './lockManager'
+import { IPC } from './types'
+import type { Mt5Position, UnlockReason } from './types'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 const isE2ETest = !app.isPackaged && process.env.TRADE_HELPER_E2E === '1'
+const useDevServer = isDev && !isE2ETest   // tests load the built app instead
 
 if (isE2ETest) {
   const testUserDataPath = process.env.TRADE_HELPER_E2E_USER_DATA
@@ -20,13 +23,12 @@ let overlayWindow: BrowserWindow | null = null
 let widgetWindow:  BrowserWindow | null = null   // floating lock widget
 let timerWindow:   BrowserWindow | null = null   // management countdown
 let detectionWindow: BrowserWindow | null = null
+let detectedPosition: Mt5Position | null = null   // what detectionWindow is showing
 let tray:          Tray | null = null
 let isQuitting     = false
 
-// The display ID the overlay is currently covering
+// The display MT5 was on when the current lock started
 let overlayDisplayId: number | null = null
-// MT5 display-follow watcher
-let mt5WatchTimer: ReturnType<typeof setInterval> | null = null
 
 export function getMainWindow()    { return mainWindow }
 export function getOverlayWindow() { return overlayWindow }
@@ -82,9 +84,9 @@ function createMainWindow() {
     return { action: 'deny' }
   })
 
-  if (isDev) {
+  if (useDevServer) {
     mainWindow.loadURL('http://localhost:5173')
-    if (!isE2ETest) mainWindow.webContents.openDevTools()
+    mainWindow.webContents.openDevTools()
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
@@ -97,9 +99,9 @@ function createMainWindow() {
 // ── Fullscreen overlay ────────────────────────────────────────────────────────
 
 function buildUrl(hash: string): string {
-  return isDev
+  return useDevServer
     ? `http://localhost:5173/${hash}`
-    : `file://${path.join(__dirname, '../dist/index.html')}${hash}`
+    : `${pathToFileURL(path.join(__dirname, '../dist/index.html')).href}${hash}`
 }
 
 function getDisplayForPoint(x: number, y: number): Electron.Display {
@@ -127,41 +129,23 @@ function spawnOverlayOnDisplay(display: Electron.Display) {
   overlayWindow.setAlwaysOnTop(true, 'screen-saver')
   overlayWindow.loadURL(buildUrl('#/overlay?w=overlay'))
   overlayWindow.on('close', (e) => e.preventDefault())
-  overlayWindow.on('closed', () => { overlayWindow = null; overlayDisplayId = null })
+  overlayWindow.on('closed', () => { overlayWindow = null })
 }
 
-export async function createOverlayWindow() {
-  const mt5Bounds = await getMt5DisplayBounds()
-  const target = mt5Bounds
-    ? getDisplayForPoint(mt5Bounds.x, mt5Bounds.y)
-    : screen.getPrimaryDisplay()
+/** Covers the display at the given point, or the one covered last if there is none. */
+export function createOverlayWindow(mt5Position?: { x: number; y: number } | null) {
+  const target = mt5Position
+    ? getDisplayForPoint(mt5Position.x, mt5Position.y)
+    : screen.getAllDisplays().find(display => display.id === overlayDisplayId) ?? screen.getPrimaryDisplay()
   spawnOverlayOnDisplay(target)
-  startMt5DisplayWatch()
 }
 
 export function destroyOverlayWindow() {
-  stopMt5DisplayWatch()
   if (overlayWindow && !overlayWindow.isDestroyed()) {
     overlayWindow.removeAllListeners('close')
     overlayWindow.close()
     overlayWindow = null
   }
-  overlayDisplayId = null
-}
-
-function startMt5DisplayWatch() {
-  if (mt5WatchTimer) return
-  mt5WatchTimer = setInterval(async () => {
-    if (!overlayWindow || overlayWindow.isDestroyed()) return
-    const bounds = await getMt5DisplayBounds()
-    if (!bounds) return
-    const display = getDisplayForPoint(bounds.x, bounds.y)
-    if (display.id !== overlayDisplayId) spawnOverlayOnDisplay(display)
-  }, 1000)
-}
-
-function stopMt5DisplayWatch() {
-  if (mt5WatchTimer) { clearInterval(mt5WatchTimer); mt5WatchTimer = null }
 }
 
 // ── Lock widget ───────────────────────────────────────────────────────────────
@@ -222,7 +206,17 @@ export function resizeWidgetWindow(height: number) {
   return true
 }
 
-export function createDetectionWindow(position: Mt5Position) {
+/** Refreshes the popup if it is already showing this position. */
+export function updateDetectionWindow(position: Mt5Position): boolean {
+  if (!detectionWindow || detectionWindow.isDestroyed() ||
+      detectedPosition?.ticket !== position.ticket ||
+      detectedPosition.mt5InstancePath !== position.mt5InstancePath) return false
+  detectedPosition = position
+  detectionWindow.webContents.send(IPC.NEW_POSITION_DETECTED, position)
+  return true
+}
+
+export function createDetectionWindow(position: Mt5Position, updated: boolean) {
   if (detectionWindow && !detectionWindow.isDestroyed()) {
     detectionWindow.close()
   }
@@ -250,9 +244,10 @@ export function createDetectionWindow(position: Mt5Position) {
   })
 
   const window = detectionWindow
+  detectedPosition = position
   window.setAlwaysOnTop(true, 'floating')
   const encodedPosition = encodeURIComponent(JSON.stringify(position))
-  window.loadURL(buildUrl(`#/detection?w=detection&position=${encodedPosition}`))
+  window.loadURL(buildUrl(`#/detection?w=detection&updated=${updated ? 1 : 0}&position=${encodedPosition}`))
   window.on('closed', () => {
     if (detectionWindow === window) detectionWindow = null
   })
@@ -260,6 +255,27 @@ export function createDetectionWindow(position: Mt5Position) {
 
 export function closeDetectionWindow() {
   if (detectionWindow && !detectionWindow.isDestroyed()) detectionWindow.close()
+}
+
+// ── Journal prompt ────────────────────────────────────────────────────────────
+
+export function createJournalWindow(tradeId: string, reason: UnlockReason | null, profit: number | null) {
+  const { x, y, width } = screen.getPrimaryDisplay().workArea
+  const W = 380, H = 560
+  const window = new BrowserWindow({
+    width: W, height: H,
+    x: x + width - W - 20, y: y + 20,
+    alwaysOnTop: true,
+    minimizable: false, maximizable: false,
+    autoHideMenuBar: true,
+    title: 'Trade Helper — Journal',
+    backgroundColor: '#0f172a',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
+  })
+  const query = new URLSearchParams({ w: 'journal', tradeId })
+  if (reason) query.set('reason', reason)
+  if (profit !== null) query.set('profit', String(profit))
+  window.loadURL(buildUrl(`#/journal-prompt?${query}`))
 }
 
 // ── Timer window ──────────────────────────────────────────────────────────────
@@ -294,14 +310,32 @@ export function destroyTimerWindow() {
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
 
-app.on('before-quit', () => { isQuitting = true })
-
-app.whenReady().then(() => {
-  app.setActivationPolicy?.('accessory')
-  setupIpcHandlers()
-  createMainWindow()
-  createTray()
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow() })
+app.on('before-quit', (event) => {
+  if (getLockState().isLocked) {
+    event.preventDefault()
+    void dialog.showMessageBox({
+      type: 'info',
+      title: 'Trade Helper',
+      message: 'Trade Helper can\'t quit while a trade is locked.',
+      detail: 'Close the trade from the lock window first.',
+    })
+    return
+  }
+  isQuitting = true
 })
+
+// A second copy would run its own blocker and overwrite this one's data
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', showMainWindow)
+  app.whenReady().then(() => {
+    app.setActivationPolicy?.('accessory')
+    setupIpcHandlers()
+    createMainWindow()
+    createTray()
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow() })
+  })
+}
 
 app.on('window-all-closed', () => { /* stay alive in tray */ })

@@ -4,7 +4,7 @@ import type { PriceAlertEvent } from './types'
 
 contextBridge.exposeInMainWorld('api', {
   lockStart:        (tradeId: string, scheduledUnlockAt: number | null) => ipcRenderer.invoke(IPC.LOCK_START, tradeId, scheduledUnlockAt),
-  lockRelease:      (tradeId: string, reason: string, note: string)     => ipcRenderer.invoke(IPC.LOCK_RELEASE, tradeId, reason, note),
+  lockRelease:      (tradeId: string, reason: string, note: string, brokeDisc: boolean) => ipcRenderer.invoke(IPC.LOCK_RELEASE, tradeId, reason, note, brokeDisc),
   lockStatus:       ()                                                   => ipcRenderer.invoke(IPC.LOCK_STATUS),
   managementStart:  (action: string) => ipcRenderer.invoke(IPC.MANAGEMENT_START, action),
 
@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('api', {
   saveJournal:   (entry: unknown) => ipcRenderer.invoke(IPC.JOURNAL_SAVE, entry),
   getAllJournal:  ()               => ipcRenderer.invoke(IPC.JOURNAL_GET_ALL),
   deleteJournal:  (ids: string[]) => ipcRenderer.invoke(IPC.JOURNAL_DELETE, ids),
+
+  openJournal:   (tradeId: string) => ipcRenderer.invoke(IPC.JOURNAL_OPEN, tradeId),
+  onJournalSaved: (cb: () => void) => {
+    const listener = () => cb()
+    ipcRenderer.on(IPC.JOURNAL_SAVED, listener)
+    return () => ipcRenderer.removeListener(IPC.JOURNAL_SAVED, listener)
+  },
 
   getSettings: ()           => ipcRenderer.invoke(IPC.SETTINGS_GET),
   setSettings: (s: unknown) => ipcRenderer.invoke(IPC.SETTINGS_SET, s),
@@ -53,10 +60,6 @@ contextBridge.exposeInMainWorld('api', {
   onNewPosition: (cb: (pos: unknown) => void) => {
     ipcRenderer.on(IPC.NEW_POSITION_DETECTED, (_e, pos) => cb(pos))
     return () => ipcRenderer.removeAllListeners(IPC.NEW_POSITION_DETECTED)
-  },
-  onAutoClose: (cb: (data: { reason: string; profit: number | null }) => void) => {
-    ipcRenderer.on(IPC.POSITION_AUTO_CLOSED, (_e, data) => cb(data))
-    return () => ipcRenderer.removeAllListeners(IPC.POSITION_AUTO_CLOSED)
   },
   onThemeChange: (cb: (theme: 'system' | 'dark' | 'light') => void) => {
     const listener = (_e: Electron.IpcRendererEvent, theme: 'system' | 'dark' | 'light') => cb(theme)

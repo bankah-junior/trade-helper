@@ -61,6 +61,29 @@ test('settings save and an imported MT5 position can be locked safely', async ()
       status: 'active',
     })
     await access(path.join(userDataPath, 'trade-helper.json'))
+
+    // Releasing opens the journal prompt, which saves and closes itself
+    const [prompt] = await Promise.all([
+      app.waitForEvent('window'),
+      window.evaluate(
+        id => window.api.lockRelease(id, 'manual_close', 'Finished the planned trade', false),
+        activeTrade!.id,
+      ),
+    ])
+    await expect(prompt.getByRole('heading', { name: 'Trade unlocked' })).toBeVisible()
+    await expect(prompt.getByText('EURUSD BUY')).toBeVisible()
+    await prompt.getByRole('button', { name: 'WIN' }).click()
+    await prompt.getByLabel('P&L (optional)').fill('12.5')
+    await prompt.getByLabel('Reflection').fill('Followed the plan')
+    await Promise.all([
+      prompt.waitForEvent('close'),
+      prompt.getByRole('button', { name: /Save/ }).click(),
+    ])
+
+    const journal = await window.evaluate(() => window.api.getAllJournal())
+    expect(journal).toMatchObject([
+      { tradeId: activeTrade!.id, outcome: 'win', pnl: 12.5, reflection: 'Followed the plan' },
+    ])
   } finally {
     try {
       if (app) {

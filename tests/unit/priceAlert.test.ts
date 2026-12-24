@@ -94,4 +94,14 @@ describe('price alert target calculations', () => {
     expect(hasReachedPriceAlert(sell, 90.01, 90)).toBe(false)
     expect(hasReachedPriceAlert(buy, Number.NaN, 110)).toBe(false)
   })
+
+  it('waits for a pullback to a level between entry and the price when the alert was set', () => {
+    const buy = {
+      entryPrice: 100, direction: 'BUY' as const, priceAlertMode: 'price' as const, priceAlertReference: 120,
+    }
+    expect(hasReachedPriceAlert(buy, 120, 110)).toBe(false)
+    expect(hasReachedPriceAlert(buy, 110, 110)).toBe(true)
+    expect(hasReachedPriceAlert(buy, 125, 130)).toBe(false)
+    expect(hasReachedPriceAlert({ ...buy, priceAlertMode: 'points' }, 120, 110)).toBe(true)
+  })
 })

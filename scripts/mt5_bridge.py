@@ -6,6 +6,9 @@ Commands (passed as first argument):
   tick <SYMBOL>      — returns current bid/ask for a symbol
   poll <tickets...>  — returns open positions + current tick for each,
                        used for auto-detection and live price tracking
+  check_closed <ticket> <entry> <direction> <symbol> [wait seconds]
+                     — reports whether a position has been fully closed, waiting
+                       for a terminal that is still starting up
 
 Exit 0 = success (JSON on stdout)
 Exit 1 = error   (JSON {error: "..."} on stdout)
@@ -13,6 +16,12 @@ Exit 1 = error   (JSON {error: "..."} on stdout)
 
 import sys
 import json
+import time
+from datetime import datetime, timedelta, timezone
+
+# Values from the MQL5 ENUM_DEAL_ENTRY and ENUM_DEAL_REASON enumerations
+DEAL_ENTRY_IN, DEAL_ENTRY_OUT, DEAL_ENTRY_OUT_BY = 0, 1, 3
+DEAL_REASON_SL, DEAL_REASON_TP = 4, 5
 
 def classify_symbol(symbol: str) -> str:
     s = symbol.upper()
@@ -48,12 +57,36 @@ if not initialized:
     out({"error": f"Cannot connect to MT5: {mt5.last_error()}. Make sure MT5 is running."})
     sys.exit(1)
 
+def fail(message):
+    mt5.shutdown()
+    out({"error": message})
+    sys.exit(1)
+
+class QueryError(Exception):
+    pass
+
+def query_mt5(query, *args, **kwargs):
+    """Run an MT5 query, keeping "the query failed" distinct from "nothing found"."""
+    result = query(*args, **kwargs)
+    if result is None:
+        error = mt5.last_error()
+        if error[0] != 1:  # 1 = RES_S_OK
+            raise QueryError(f"MT5 query failed: {error}")
+        return []
+    return result
+
+def read_mt5(query, *args, **kwargs):
+    try:
+        return query_mt5(query, *args, **kwargs)
+    except QueryError as error:
+        fail(str(error))
+
 terminal_info = mt5.terminal_info()
 terminal_directory = terminal_info.path if terminal_info else None
 
 # ── positions ─────────────────────────────────────────────────────────────────
 if cmd == "positions":
-    positions = mt5.positions_get() or []
+    positions = read_mt5(mt5.positions_get)
     result = []
     for p in positions:
         tick = mt5.symbol_info_tick(p.symbol)
@@ -95,7 +128,7 @@ elif cmd == "tick":
 
 # ── poll — used for auto-detection of new positions ───────────────────────────
 elif cmd == "poll":
-    positions = mt5.positions_get() or []
+    positions = read_mt5(mt5.positions_get)
     result = []
     for p in positions:
         info = mt5.symbol_info(p.symbol)
@@ -111,65 +144,76 @@ elif cmd == "poll":
     mt5.shutdown()
     out(result)
 
-# ── check_closed <ticket> <entry> <sl> <tp> <direction> <symbol> ─────────────
+# ── check_closed <ticket> <entry> <direction> <symbol> [wait seconds] ────────
+# Reports closed only when the deal history proves the whole position was closed.
+# A missing position alone is not proof: a terminal that is still starting up or
+# syncing with the broker also reports none, so keep looking until the wait ends.
 elif cmd == "check_closed":
-    if len(sys.argv) < 7:
-        mt5.shutdown()
-        out({"error": "check_closed requires ticket, entry, sl, tp, direction, symbol"})
-        sys.exit(1)
+    if len(sys.argv) < 6:
+        fail("check_closed requires ticket, entry, direction, symbol")
 
     ticket    = int(sys.argv[2])
     entry     = float(sys.argv[3])
-    sl        = float(sys.argv[4])
-    tp        = float(sys.argv[5])
-    direction = sys.argv[6]
-    symbol    = sys.argv[7] if len(sys.argv) > 7 else ""
+    direction = sys.argv[4]
+    symbol    = sys.argv[5]
+    deadline  = time.monotonic() + (float(sys.argv[6]) if len(sys.argv) > 6 else 0)
+    unconfirmed = {"closed": False, "open": False, "reason": None, "profit": None}
 
-    # Check if still open (by ticket if valid, else by symbol+entry)
-    if ticket > 0:
-        pos = mt5.positions_get(ticket=ticket)
-    else:
-        all_pos = mt5.positions_get(symbol=symbol) or []
-        pos = [p for p in all_pos if abs(p.price_open - entry) < 0.001]
+    def position_deals():
+        if ticket > 0:
+            return query_mt5(mt5.history_deals_get, position=ticket)
+        # Trades saved before tickets were recorded: find the position by its opening deal.
+        # Deal times use the broker's clock, which can be ahead of UTC.
+        history = query_mt5(
+            mt5.history_deals_get,
+            datetime(2000, 1, 1, tzinfo=timezone.utc),
+            datetime.now(timezone.utc) + timedelta(days=1),
+        )
+        opening_type = 0 if direction == "BUY" else 1
+        openings = [d for d in history
+                    if d.entry == DEAL_ENTRY_IN and d.type == opening_type
+                    and d.symbol == symbol and abs(d.price - entry) < 1e-6]
+        if not openings:
+            return []
+        position_id = max(openings, key=lambda d: d.time).position_id
+        return [d for d in history if d.position_id == position_id]
 
-    if pos and len(pos) > 0:
-        mt5.shutdown()
-        out({"closed": False, "reason": None, "profit": None})
-        sys.exit(0)
+    def inspect():
+        """Return the answer, or None while MT5 can't tell yet."""
+        info = mt5.terminal_info()
+        if not info or not info.connected:
+            raise QueryError("MT5 is not connected to the broker.")
+        if ticket > 0:
+            found = query_mt5(mt5.positions_get, ticket=ticket)
+        else:
+            found = [p for p in query_mt5(mt5.positions_get, symbol=symbol)
+                     if abs(p.price_open - entry) < 0.001]
+        if len(found) > 0:
+            return {"closed": False, "open": True, "reason": None, "profit": found[0].profit}
 
-    # Position closed — scan history deals
-    from datetime import datetime, timezone
-    history = mt5.history_deals_get(
-        datetime(2000, 1, 1, tzinfo=timezone.utc),
-        datetime.now(timezone.utc),
-        position=ticket if ticket > 0 else 0
-    ) or []
+        deals   = position_deals()
+        opened  = sum(d.volume for d in deals if d.entry == DEAL_ENTRY_IN)
+        closing = [d for d in deals if d.entry in (DEAL_ENTRY_OUT, DEAL_ENTRY_OUT_BY)]
+        if opened <= 0 or sum(d.volume for d in closing) < opened - 1e-8:
+            return None
+        last = max(closing, key=lambda d: d.time)
+        reason = {DEAL_REASON_SL: "sl_hit", DEAL_REASON_TP: "tp_hit"}.get(last.reason, "unknown")
+        return {"closed": True, "open": False, "reason": reason, "profit": sum(d.profit for d in closing)}
 
-    # If ticket=0, filter by symbol
-    if ticket == 0 and symbol:
-        history = [d for d in history if d.symbol == symbol]
-
-    close_price = None
-    profit = None
-    for deal in reversed(history):
-        if deal.entry == 1:  # closing deal
-            close_price = deal.price
-            profit = deal.profit
+    while True:
+        answer, problem = None, None
+        try:
+            answer = inspect()
+        except QueryError as error:
+            problem = str(error)
+        if answer or time.monotonic() >= deadline:
             break
+        time.sleep(0.5)
 
-    reason = "unknown"
-    if close_price is not None:
-        if tp > 0 and sl > 0:
-            tp_dist = abs(close_price - tp)
-            sl_dist = abs(close_price - sl)
-            reason = "tp_hit" if tp_dist < sl_dist else "sl_hit"
-        elif tp > 0 and abs(close_price - tp) < abs(entry - tp) * 0.1:
-            reason = "tp_hit"
-        elif sl > 0 and abs(close_price - sl) < abs(entry - sl) * 0.1:
-            reason = "sl_hit"
-
+    if problem:
+        fail(problem)
     mt5.shutdown()
-    out({"closed": True, "reason": reason, "profit": profit})
+    out(answer or unconfirmed)
 
 else:
     mt5.shutdown()

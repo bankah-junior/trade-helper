@@ -21,15 +21,20 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT)
   const [saved, setSaved]       = useState(false)
   const [loading, setLoading]   = useState(true)
+  const [notice, setNotice]     = useState('')
 
   useEffect(() => {
     window.api.getSettings().then(s => { setSettings(s); setLoading(false) })
   }, [])
 
   async function handleSave() {
-    await window.api.setSettings(settings)
+    const { message } = await window.api.setSettings(settings)
+    // Show what was actually stored: limits apply, and a lock holds some settings
+    const stored = await window.api.getSettings()
+    setSettings(stored)
+    setNotice(message ?? '')
     // Notify App.tsx to re-apply theme without a full reload
-    window.dispatchEvent(new CustomEvent('theme-change', { detail: settings.theme }))
+    window.dispatchEvent(new CustomEvent('theme-change', { detail: stored.theme }))
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }
@@ -232,16 +237,17 @@ export default function SettingsPage() {
       <button className="btn btn-primary" onClick={handleSave} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>        <Save size={16} />
         {saved ? 'Saved ✓' : 'Save Settings'}
       </button>
+      {notice && <p role="status" style={{ marginTop: 10, color: 'var(--warning)', fontSize: 13 }}>{notice}</p>}
 
       <div style={{ marginTop: 24, padding: '14px 16px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.7 }}>
         <strong style={{ color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Data location</strong>
         <span style={{ fontFamily: 'monospace' }}>
-          Windows: %APPDATA%\Trade Helper\trade-helper.json<br />
-          macOS: ~/Library/Application Support/Trade Helper/trade-helper.json<br />
-          Linux: ~/.config/Trade Helper/trade-helper.json
+          Windows: %APPDATA%\trade-helper\trade-helper.json<br />
+          macOS: ~/Library/Application Support/trade-helper/trade-helper.json<br />
+          Linux: ~/.config/trade-helper/trade-helper.json
         </span>
         <span style={{ display: 'block', marginTop: 6 }}>
-          On Windows, the uninstaller will offer to delete this file. On macOS/Linux, delete it manually to wipe all data.
+          On Windows, the uninstaller will offer to delete this file. On macOS/Linux, delete it and any copies beside it (names starting with trade-helper.json) to wipe all data.
         </span>
       </div>
     </div>

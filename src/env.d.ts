@@ -6,7 +6,7 @@ declare global {
   interface Window {
     api: {
       lockStart(tradeId: string, scheduledUnlockAt: number | null): Promise<{ success: boolean; message: string }>
-      lockRelease(tradeId: string, reason: string, note: string): Promise<{ success: boolean }>
+      lockRelease(tradeId: string, reason: string, note: string, brokeDisc: boolean): Promise<{ success: boolean }>
       lockStatus(): Promise<{ isLocked: boolean; tradeId: string | null; lockedAt: number | null }>
       managementStart(action: string): Promise<{ success: boolean; error?: string }>
 
@@ -18,9 +18,11 @@ declare global {
       saveJournal(entry: JournalEntry): Promise<{ success: boolean }>
       getAllJournal(): Promise<JournalEntry[]>
       deleteJournal(ids: string[]): Promise<{ success: boolean }>
+      openJournal(tradeId: string): Promise<{ success: boolean }>
+      onJournalSaved(cb: () => void): () => void
 
       getSettings(): Promise<AppSettings>
-      setSettings(s: Partial<AppSettings>): Promise<{ success: boolean }>
+      setSettings(s: Partial<AppSettings>): Promise<{ success: boolean; message?: string }>
 
       mt5FetchPositions(): Promise<Mt5Position[] | { error: string }>
       mt5FetchTick(symbol: string): Promise<Mt5Tick | { error: string }>
@@ -44,7 +46,6 @@ declare global {
       onCountdownTick(cb: (secondsLeft: number) => void): () => void
       onManagementTick(cb: (secondsLeft: number) => void): () => void
       onNewPosition(cb: (pos: Mt5Position) => void): () => void
-      onAutoClose(cb: (data: { reason: string; profit: number | null }) => void): () => void
       onThemeChange(cb: (theme: AppSettings['theme']) => void): () => void
       onPriceUpdate(cb: (data: { price: number; symbol: string }) => void): () => void
       onPriceFeedError(cb: (message: string) => void): () => void

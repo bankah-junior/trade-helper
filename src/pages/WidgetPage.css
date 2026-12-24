@@ -207,17 +207,6 @@
   text-align: center; font-variant-numeric: tabular-nums;
 }
 
-/* ── Outcome buttons ── */
-[data-window="widget"] .wg-outcome {
-  flex: 1; padding: 6px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--bg-input); color: var(--text-muted); font-size: 14px; font-weight: 800;
-  cursor: pointer; font-family: inherit; -webkit-app-region: no-drag;
-}
-[data-window="widget"] .wg-outcome.selected-win       { background: rgba(34,197,94,0.15); border-color: #22c55e; color: #22c55e; }
-[data-window="widget"] .wg-outcome.selected-loss      { background: rgba(239,68,68,0.15); border-color: #ef4444; color: #ef4444; }
-[data-window="widget"] .wg-outcome.selected-breakeven,
-[data-window="widget"] .wg-outcome.selected-unknown   { background: rgba(245,158,11,0.15); border-color: #f59e0b; color: #f59e0b; }
-
 @keyframes wgPulse {
   0%,100% { opacity:1; box-shadow: 0 0 6px #3b82f6; }
   50%     { opacity:0.4; box-shadow: 0 0 2px #3b82f6; }

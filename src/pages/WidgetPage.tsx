@@ -6,7 +6,7 @@ import { useWindowTheme } from '../hooks/useTheme'
 import { getPriceAlertTarget, getPriceAlertTargets, isPriceAlertMode } from '../../electron/priceAlert'
 import './WidgetPage.css'
 
-type WidgetStep = 'idle' | 'manage' | 'close' | 'countdown' | 'journal' | 'auto-closed'
+type WidgetStep = 'idle' | 'manage' | 'close' | 'countdown'
 
 export default function WidgetPage() {
   useWindowTheme()
@@ -21,20 +21,13 @@ export default function WidgetPage() {
 
   // Close flow
   const [closeNote, setCloseNote]   = useState('')
+  const [emotional, setEmotional]   = useState<boolean | null>(null)
   const [countdown, setCountdown]   = useState(0)
 
   // Manage flow
   const [manageAction, setManageAction]   = useState('')
   const [managingError, setManagingError] = useState('')
-
-  // Journal
-  const [outcome, setOutcome]       = useState<'win'|'loss'|'breakeven'|'unknown'>('unknown')
-  const [pnl, setPnl]               = useState('')
-  const [reflection, setReflection] = useState('')
-
-  // Auto-close
-  const [autoReason, setAutoReason] = useState('')
-  const [autoProfit, setAutoProfit] = useState<number | null>(null)
+  const [checking, setChecking]           = useState(false)
 
   useEffect(() => {
     document.body.setAttribute('data-window', 'widget')
@@ -59,9 +52,6 @@ export default function WidgetPage() {
       }
     })
     const offCountdown = window.api.onCountdownTick(s => setCountdown(s))
-    const offAutoClose = window.api.onAutoClose(({ reason, profit }) => {
-      setAutoReason(reason); setAutoProfit(profit); setStep('auto-closed')
-    })
     const offPriceUpdate = window.api.onPriceUpdate(({ price, symbol }) => {
       setLivePrice(price)
       setLiveSymbol(symbol)
@@ -75,7 +65,6 @@ export default function WidgetPage() {
     })
     return () => {
       offCountdown()
-      offAutoClose()
       offPriceUpdate()
       offPriceFeedError()
       offPriceAlert()
@@ -100,26 +89,19 @@ export default function WidgetPage() {
   }, [trade, step, expanded])
 
   async function startManagement() {
-    if (!manageAction) return
+    if (!manageAction || checking) return
     setManagingError('')
-    const result = await window.api.managementStart(manageAction)
+    setChecking(true)
+    const result = await window.api.managementStart(manageAction).finally(() => setChecking(false))
     if (!result.success) { setManagingError(result.error ?? 'Could not start.'); return }
     setStep('idle'); setManageAction('')
   }
 
   async function confirmClose() {
-    if (!trade || closeNote.trim().length < 20) return
+    if (!trade || emotional === null || closeNote.trim().length < 20) return
     setStep('countdown')
-    await window.api.lockRelease(trade.id, 'manual_close', closeNote)
-    setStep('journal')
-  }
-
-  async function submitJournal() {
-    if (!trade) return
-    await window.api.saveJournal({
-      id: `${trade.id}-journal`, tradeId: trade.id,
-      outcome, pnl: pnl ? Number(pnl) : null, reflection, createdAt: Date.now(),
-    })
+    // Releasing closes this window; the journal opens in its own
+    await window.api.lockRelease(trade.id, 'manual_close', closeNote, emotional)
   }
 
   if (!trade) return (
@@ -137,15 +119,24 @@ export default function WidgetPage() {
   if (step === 'close') return (
     <div className={`${rootClassName} wg-modal`}>
       <div className="wg-modal-title">Why are you closing?</div>
+      <button className={`wg-action-opt${emotional === false ? ' selected' : ''}`}
+        aria-pressed={emotional === false} onClick={() => setEmotional(false)}>
+        📋 Planned exit
+      </button>
+      <button className={`wg-action-opt${emotional === true ? ' selected' : ''}`}
+        aria-pressed={emotional === true} onClick={() => setEmotional(true)}>
+        😰 Fear / emotion
+      </button>
+      {emotional && <span className="wg-hint">Logged as a discipline break.</span>}
       <textarea className="wg-textarea"
         placeholder="Min 20 characters — no reason, no exit."
         value={closeNote} onChange={e => setCloseNote(e.target.value)} />
       {closeNote.length > 0 && closeNote.length < 20 &&
         <span className="wg-hint">Be more specific ({closeNote.length}/20)</span>}
       <div className="wg-row" style={{ marginTop: 8 }}>
-        <button className="wg-btn wg-btn-ghost" onClick={() => { setStep('idle'); setCloseNote('') }}>Cancel</button>
-        <button className={`wg-btn wg-btn-danger${closeNote.trim().length < 20 ? ' disabled' : ''}`}
-          onClick={confirmClose} disabled={closeNote.trim().length < 20}>Confirm Close</button>
+        <button className="wg-btn wg-btn-ghost" onClick={() => { setStep('idle'); setCloseNote(''); setEmotional(null) }}>Cancel</button>
+        <button className={`wg-btn wg-btn-danger${emotional === null || closeNote.trim().length < 20 ? ' disabled' : ''}`}
+          onClick={confirmClose} disabled={emotional === null || closeNote.trim().length < 20}>Confirm Close</button>
       </div>
     </div>
   )
@@ -167,8 +158,8 @@ export default function WidgetPage() {
       ))}
       <div className="wg-row" style={{ marginTop: 8 }}>
         <button className="wg-btn wg-btn-ghost" onClick={() => { setStep('idle'); setManageAction('') }}>Cancel</button>
-        <button className={`wg-btn wg-btn-primary${!manageAction ? ' disabled' : ''}`}
-          onClick={startManagement} disabled={!manageAction}>Unlock MT5</button>
+        <button className={`wg-btn wg-btn-primary${!manageAction || checking ? ' disabled' : ''}`}
+          onClick={startManagement} disabled={!manageAction || checking}>{checking ? 'Checking profit…' : 'Unlock MT5'}</button>
       </div>
     </div>
   )
@@ -177,43 +168,6 @@ export default function WidgetPage() {
     <div className={`${rootClassName} wg-modal`} style={{ textAlign: 'center' }}>
       <div className="wg-countdown">{countdown}</div>
       <div className="wg-modal-title">Cooling off...</div>
-    </div>
-  )
-
-  if (step === 'auto-closed') return (
-    <div className={`${rootClassName} wg-modal`} style={{ textAlign: 'center' }}>
-      <div style={{ fontSize: 28 }}>{autoReason === 'tp_hit' ? '🎯' : '🛑'}</div>
-      <div className="wg-modal-title" style={{ color: autoReason === 'tp_hit' ? '#22c55e' : '#ef4444' }}>
-        {autoReason === 'tp_hit' ? 'Take Profit Hit!' : 'Stop Loss Hit'}
-      </div>
-      {autoProfit !== null && (
-        <div style={{ fontWeight: 800, fontSize: 20, color: autoProfit >= 0 ? '#22c55e' : '#ef4444', margin: '6px 0' }}>
-          {autoProfit >= 0 ? '+' : ''}{autoProfit.toFixed(2)}
-        </div>
-      )}
-      <button className="wg-btn wg-btn-primary" style={{ width: '100%', marginTop: 8 }}
-        onClick={() => setStep('journal')}>Journal</button>
-    </div>
-  )
-
-  if (step === 'journal') return (
-    <div className={`${rootClassName} wg-modal`}>
-      <div className="wg-modal-title">Quick Journal</div>
-      <div className="wg-row" style={{ marginBottom: 8 }}>
-        {(['win','loss','breakeven','unknown'] as const).map(o => (
-          <button key={o} onClick={() => setOutcome(o)}
-            className={`wg-outcome${outcome === o ? ' selected-' + o : ''}`}>
-            {o === 'win' ? '✓' : o === 'loss' ? '✗' : o === 'breakeven' ? '=' : '?'}
-          </button>
-        ))}
-      </div>
-      <input type="number" className="wg-input" placeholder="P&L (optional)"
-        value={pnl} onChange={e => setPnl(e.target.value)} />
-      <textarea className="wg-textarea" placeholder="Reflection..."
-        value={reflection} onChange={e => setReflection(e.target.value)} style={{ marginTop: 6 }} />
-      <button className="wg-btn wg-btn-primary" style={{ width: '100%', marginTop: 8 }} onClick={submitJournal}>
-        Save & Close
-      </button>
     </div>
   )
 

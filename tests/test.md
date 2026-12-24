@@ -6,8 +6,8 @@ This document describes the automated tests currently in the repository, what ea
 
 | Test group | Tool | Current cases | What it covers |
 |---|---|---:|---|
-| Unit tests | Vitest | 27 | MT5 lock scope, lock/release lifecycle, persistent data, price alerts and symbol mappings, and trade statistics |
-| Electron end-to-end test | Playwright | 1 flow | Settings persistence, MT5-position import from a fixture, and safe activation of a simulated lock |
+| Unit tests | Vitest | 99 | MT5 lock scope, lock/release lifecycle, lock IPC and management window, MT5 bridge, persistent data and recovery, price alerts and symbol mappings, and trade statistics |
+| Electron end-to-end test | Playwright | 1 flow | Settings persistence, MT5-position import from a fixture, safe activation of a simulated lock, and journaling after release |
 | Type checking | TypeScript | — | Static type checking for the application and test-related application code |
 | Production build | Vite + esbuild | — | Compiling the renderer and Electron main/preload bundles before the desktop smoke test |
 
@@ -17,6 +17,7 @@ The suite covers the essential trade workflow and high-impact business rules: im
 
 - Node.js and npm versions supported by the project. CI currently uses Node.js 22.
 - Install the project dependencies with `npm ci` (or `npm install` during local development).
+- Python 3 for the bridge tests. They are skipped locally when Python is missing, but always run in CI. The real `MetaTrader5` package is not needed.
 - Tests are designed to run on Windows. The desktop end-to-end test launches the installed Electron dependency and requires a graphical desktop session.
 
 ## Commands
@@ -90,7 +91,7 @@ File: [`lockManager.test.ts`](./unit/lockManager.test.ts)
 
 The process manager, database, and Electron windows are replaced with mocks. No operating-system process commands are run.
 
-The eight cases verify:
+The cases verify:
 
 1. A failure to suspend the target terminal leaves the app unlocked and does not create lock UI or start the blocker.
 2. A successful lock passes the trade's terminal path to the process manager, displays the configured widget, and starts the blocker.
@@ -100,6 +101,42 @@ The eight cases verify:
 6. Releasing when no lock is active is a no-op and does not launch MT5.
 7. An active scheduled unlock completes at the configured time and records `auto_timer` as the reason.
 8. The manual unlock countdown broadcasts each remaining second and resolves at zero.
+9. The journal prompt opens after the lock windows have closed.
+10. Overlapping releases complete once, and a release for a different trade is ignored.
+11. The lock is still released when MT5 cannot be relaunched.
+12. Fullscreen mode finds MT5's display before closing MT5.
+13. Overlapping lock requests activate only the first.
+14. Auto-unlock times in the past are rejected, and times weeks away do not fire early.
+15. After a restart the active trade is locked again, or completed if its auto-unlock time has passed.
+
+### Lock IPC and management window
+
+File: [`ipc.test.ts`](./unit/ipc.test.ts)
+
+Electron, the bridge process, windows, and process manager are mocked. The cases verify that:
+
+- A failed or unconfirmed trade check keeps the lock active and is retried.
+- The blocker is paused only during a check, about once a minute, and resumes afterwards.
+- Releasing the lock or opening the management window during a check never leaves MT5 blocked, and a refused management request never leaves it unblocked.
+- A confirmed close releases the lock and passes the profit to the journal prompt.
+- The management window blocks MT5 again when it ends, but never after the lock has been released.
+- Management is refused, with MT5 still blocked, unless MT5 confirms the trade is open and in profit.
+- Only one management window runs at a time, and a refused one can be retried.
+- New positions, an added stop loss, and an added or moved take profit open the detection popup; an open popup is refreshed instead.
+- Lock settings are held during a lock while other settings are saved, and a running lock cannot be cleared as stale.
+- The discipline answer from a manual unlock is recorded.
+
+### MT5 bridge
+
+File: [`mt5Bridge.test.ts`](./unit/mt5Bridge.test.ts)
+
+Runs the real Python script against a [fake `MetaTrader5` module](./fixtures/mt5/MetaTrader5.py). The cases verify that failed queries are errors rather than empty results, that a close is reported only when closing deals cover the full volume, that close reasons come from MT5, and that the close check waits for a terminal that is still connecting or syncing.
+
+### MT5 process control
+
+File: [`processManager.test.ts`](./unit/processManager.test.ts)
+
+Process commands are mocked, so nothing is listed, started, or stopped. Windows only. The cases verify that a hidden terminal is replaced by a visible one when MT5 is reopened, that it is closed when blocking resumes, that a scan already under way cannot close a terminal after the blocker was paused, and that a failed scan does not leave the next lock aimed at the wrong terminal.
 
 ### Settings, trades, and journal persistence
 
@@ -112,12 +149,15 @@ The database tests substitute Electron's user-data path with a fresh temporary d
 3. Updating a trade changes only the requested fields and the active-trade query excludes completed trades.
 4. Deleting a trade through the journal deletion function also deletes its associated journal entry.
 5. Separate settings updates merge rather than erase earlier settings or defaults.
+6. A damaged data file is kept aside and the last good copy is restored.
+7. A file that cannot be read is never overwritten, a deleted file starts a new profile, and deleted trades are also removed from the backup.
+8. Countdown settings are kept within their limits, including values saved by older versions.
 
 ### Price alerts and symbol resolution
 
 File: [`priceAlert.test.ts`](./unit/priceAlert.test.ts)
 
-The six cases check:
+The seven cases check:
 
 1. Built-in-style mappings, custom mappings, common broker suffix removal, trimming, and case normalization.
 2. Exact suffixed-symbol mappings take precedence over a base-symbol mapping.
@@ -125,6 +165,7 @@ The six cases check:
 4. Multiple points-based targets are calculated in the favorable direction for both BUY and SELL trades.
 5. Missing/invalid point size and disabled alerts produce no targets, and alert-mode recognition distinguishes enabled modes.
 6. Reaching a price exactly at the target triggers; prices just short of it and non-finite prices do not.
+7. A price level between entry and the current price waits for the pullback instead of firing immediately.
 
 ### Trade statistics
 
@@ -144,13 +185,14 @@ Configuration: [`playwright.config.ts`](../playwright.config.ts)
 This single Playwright flow:
 
 1. Creates a fresh temporary app-data directory for the test run.
-2. Starts the built Electron app with the test-only `TRADE_HELPER_E2E` setting and temporary data path.
+2. Starts the built Electron app, loading the built pages rather than the Vite dev server, with the test-only `TRADE_HELPER_E2E` setting and temporary data path.
 3. Opens Settings, selects **All instances**, saves, and reads the saved setting back through the app API.
 4. Opens the Trade page and requests a position. In E2E mode, the main process returns a fixed EURUSD position with a test-only terminal path instead of starting Python or connecting to MT5.
 5. Activates the lock through the UI. The test-only IPC handler reports a simulated successful lock and never calls the process manager.
 6. Checks that the UI shows the locked state and that the persisted trade includes its symbol, direction, SL, TP, terminal path, and active status.
 7. Confirms the settings JSON file was written to the isolated temporary directory.
-8. Closes the app and removes the temporary profile.
+8. Releases the simulated lock, fills in the journal prompt that opens, and checks that the entry was saved and the prompt closed.
+9. Closes the app and removes the temporary profile.
 
 The test mode disables the background MT5 poller. It does not import a live position, access a broker account, or kill/relaunch a real MT5 terminal.
 
@@ -178,9 +220,10 @@ The release workflow also runs `npm run test:unit` and `npm run typecheck` befor
 The automated suite currently does **not** verify:
 
 - Actual discovery of MT5 processes via Windows process enumeration or Linux `/proc`.
-- That only the expected operating-system PID is terminated, or that a newly launched MT5 process is blocked.
-- Running the Python bridge against one or multiple real terminals.
-- Automatic detection of a newly opened position or an SL added later.
+- That only the expected operating-system PID is terminated, or that a newly launched MT5 process is blocked, on a real system.
+- That a real MT5 terminal stays hidden during a trade check, or how long it takes to sync with the broker.
+- Running the Python bridge against one or multiple real terminals. Only a fake `MetaTrader5` module is used.
+- Automatic detection of new positions or SL/TP changes against a real terminal.
 - Live price-feed delivery, stale quote handling, beeps, or visual widget updates when an alert is reached. Only the pure target and threshold logic is covered.
 - The timed management window and actual process relaunch/re-blocking in a running Electron app. Lock lifecycle semantics are tested with mocked boundaries.
 - Rendering and filtering of journal/statistics pages as full UI journeys. Statistics calculations and journal storage are unit-tested; the app-level smoke test covers the main trade flow.
@@ -194,7 +237,7 @@ These are coverage boundaries, not claims that the behaviors are broken. They sh
 
 The latest expanded suite was run locally with:
 
-- `npm test` — passed: 27 unit tests and 1 Electron end-to-end flow.
+- `npm test` — passed: 99 unit tests and 1 Electron end-to-end flow.
 - `npm run typecheck` — passed.
 - `git diff --check` — passed.
 
