@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trade Helper: lock MetaTrader 5 while your trade runs</title>
+  <meta name="description" content="Trade Helper is a free, open-source Windows app that closes MetaTrader 5 while your trade is open, so you stop closing good setups out of fear.">
+  <link rel="canonical" href="https://test-tradehelper.netlify.app/">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-video-preview:-1">
+  <meta name="author" content="Anthony Bekoe Bankah">
+  <meta name="theme-color" content="#070d1a">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Trade Helper">
+  <meta property="og:title" content="Plan it. Lock it. Let it run.">
+  <meta property="og:description" content="A free Windows app that closes MetaTrader 5 while your trade is open. Try the challenge: can you leave a trade alone?">
+  <meta property="og:url" content="https://test-tradehelper.netlify.app/">
+  <meta property="og:image" content="https://test-tradehelper.netlify.app/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Trade Helper logo with the words Plan it. Lock it. Let it run.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="./img/icon-48.png" sizes="48x48" type="image/png">
+  <link rel="apple-touch-icon" href="./img/apple-touch-icon.png">
+  <link rel="manifest" href="./site.webmanifest">
+  <link rel="preload" href="./fonts/space-grotesk-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./css/style.css">
+  <script src="./js/main.js" defer></script>
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@graph":[
+    {"@type":"WebSite","@id":"https://test-tradehelper.netlify.app/#site","url":"https://test-tradehelper.netlify.app/","name":"Trade Helper","inLanguage":"en"},
+    {"@type":"Person","@id":"https://test-tradehelper.netlify.app/#author","name":"Anthony Bekoe Bankah","url":"https://anthonybekoebankah.netlify.app/?persona=trade","sameAs":["https://github.com/bankah-junior","https://x.com/iambankah"]},
+    {"@type":"SoftwareApplication","@id":"https://test-tradehelper.netlify.app/#app","name":"Trade Helper","description":"Closes MetaTrader 5 while a trade is open so traders stop interfering with their own plan.","applicationCategory":"FinanceApplication","operatingSystem":"Windows 10, Windows 11","softwareVersion":"1.9.0","softwareRequirements":"MetaTrader 5, Python 3 with the MetaTrader5 package","downloadUrl":"https://github.com/bankah-junior/trade-helper/releases/latest","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://test-tradehelper.netlify.app/img/og.png","screenshot":"https://test-tradehelper.netlify.app/img/lock-screen.webp","author":{"@id":"https://test-tradehelper.netlify.app/#author"}},
+    {"@type":"VideoObject","name":"Trade Helper: Plan it. Lock it. Let it run.","description":"The same trade told twice: closed in a panic, then locked and left to run.","thumbnailUrl":"https://test-tradehelper.netlify.app/img/film-landscape.webp","contentUrl":"https://test-tradehelper.netlify.app/media/film-landscape.mp4","uploadDate":"2026-12-24T00:00:00Z","duration":"PT55S"}
+  ]}
+  </script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#top" aria-label="Trade Helper home"><img src="./img/logo.svg" width="184" height="42" alt="Trade Helper"></a>
+    <nav id="nav" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="#questions">Questions</a>
+      <a href="https://github.com/bankah-junior/trade-helper">GitHub</a>
+    </nav>
+    <a class="btn btn-small" href="https://github.com/bankah-junior/trade-helper/releases/latest">Download</a>
+    <button class="menu" aria-controls="nav" aria-expanded="false"><span class="vh">Menu</span><i></i><i></i></button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <div class="hero-copy">
+      <h1><span class="t">Plan it.</span> <span class="b">Lock it.</span> <span class="l">Let it run.</span></h1>
+      <p class="lead">Trade Helper closes MetaTrader 5 while your trade is open, so a five-minute wobble can’t talk you out of a plan you made with a clear head.</p>
+      <div class="row">
+        <a class="btn" href="https://github.com/bankah-junior/trade-helper/releases/latest">Download for Windows</a>
+        <a class="btn btn-line" href="#film">Watch the film <span class="dim">55s</span></a>
+      </div>
+      <p class="small">Free and open source. Needs MetaTrader 5.</p>
+    </div>
+
+    <div class="game" id="game" data-state="idle">
+      <div class="game-head">
+        <h2 id="game-title">Can you leave it alone?</h2>
+        <span class="clock" id="clock" aria-hidden="true">0.0s</span>
+      </div>
+      <div class="screen">
+        <canvas id="chart" role="img" aria-label="Simulated price chart with a target line, an entry line and a stop line"></canvas>
+        <div class="veil" id="veil">
+          <p id="veil-text">You’re about to be in a trade. The plan is set: one stop, one target. All you have to do is nothing.</p>
+          <div class="row center">
+            <button class="btn" id="start">Start the trade</button>
+            <button class="btn btn-line" id="start-locked" hidden>Try it locked</button>
+          </div>
+        </div>
+        <form class="ask" id="ask" hidden>
+          <p class="ask-title">Why are you closing?</p>
+          <div class="ask-kind" role="radiogroup" aria-label="Type of exit">
+            <label><input type="radio" name="kind" value="planned"><span>Planned exit</span></label>
+            <label><input type="radio" name="kind" value="fear"><span>Fear or emotion</span></label>
+          </div>
+          <label class="vh" for="why">Your reason</label>
+          <textarea id="why" rows="2" placeholder="At least 20 characters. No reason, no exit."></textarea>
+          <div class="row">
+            <button type="button" class="btn btn-line btn-small" id="keep">Keep the trade</button>
+            <button class="btn btn-red btn-small" id="confirm" disabled>Confirm close</button>
+          </div>
+        </form>
+        <div class="cool" id="cool" hidden><b id="cool-n">10</b><p>Cooling off. Last chance to reconsider.</p><button class="btn btn-line btn-small" id="cool-keep">Keep the trade</button></div>
+      </div>
+      <div class="ticket">
+        <span class="sym">DEMO <i>Buy</i></span>
+        <output id="pl">0.00R</output>
+        <button class="close" id="close" disabled>Close</button>
+      </div>
+      <p class="status" id="status" role="status">Simulated prices. The ending is a coin flip and says nothing about real results.</p>
+    </div>
+  </section>
+
+  <section class="film wrap" id="film" aria-labelledby="film-h">
+    <h2 id="film-h">One trade, told twice</h2>
+    <div class="player" id="player">
+      <picture>
+        <source media="(max-width: 640px)" srcset="./img/film-portrait.webp" width="720" height="1280">
+        <img src="./img/film-landscape.webp" width="1280" height="720" alt="Film still: the words Not this time across a closed hexagon" loading="lazy">
+      </picture>
+      <button id="play" aria-label="Play the film, 55 seconds, with sound"><svg viewBox="0 0 100 112" aria-hidden="true"><path d="M50 3 97 29.5v53L50 109 3 82.5v-53Z"/><path class="tri" d="M41 38v36l30-18z"/></svg></button>
+    </div>
+  </section>
+
+  <section class="how" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">You decide once. It holds you to it.</h2>
+      <div class="how-grid">
+        <div class="stage" aria-hidden="true">
+          <svg class="aperture" viewBox="0 0 100 112"><path class="track" d="M50 3 97 29.5v53L50 109 3 82.5v-53Z"/><path class="fill" pathLength="1" d="M50 3 97 29.5v53L50 109 3 82.5v-53Z"/></svg>
+          <img class="on" src="./img/popup.webp" width="900" height="659" alt="" loading="lazy">
+          <img src="./img/lock-screen.webp" width="1400" height="984" alt="" loading="lazy">
+          <img src="./img/close-reason.webp" width="1000" height="877" alt="" loading="lazy">
+          <img src="./img/journal-prompt.webp" width="900" height="822" alt="" loading="lazy">
+        </div>
+        <ol class="steps">
+          <li>
+            <img src="./img/popup.webp" width="900" height="659" alt="Trade Helper popup showing a detected EURUSD buy with its entry, stop loss and take profit" loading="lazy">
+            <h3>It spots your trade</h3>
+            <p>Open a position in MT5 as usual. A popup appears with the entry, stop and target already filled in, and it updates if you move your stop or target.</p>
+          </li>
+          <li>
+            <img src="./img/lock-screen.webp" width="1400" height="984" alt="Trade Helper lock screen showing EURUSD, a reminder and the written plan" loading="lazy">
+            <h3>One click closes MT5</h3>
+            <p>If you reopen it, it closes again. Your position isn’t touched: the stop and target you set stay active at your broker. No stop loss, no lock.</p>
+          </li>
+          <li>
+            <img src="./img/close-reason.webp" width="1000" height="877" alt="Close the Trade form with Fear / emotion selected and a written reason" loading="lazy">
+            <h3>Leaving early takes effort</h3>
+            <p>You can always get out. First you say whether it’s planned or fear, write why, and wait through a countdown. Fear is recorded as a discipline break.</p>
+          </li>
+          <li>
+            <img src="./img/journal-prompt.webp" width="900" height="822" alt="Journal window reading Take profit hit, with outcome, profit and a reflection" loading="lazy">
+            <h3>It opens up when the trade is done</h3>
+            <p>About once a minute it checks MT5’s own history. When the close is confirmed, the lock lifts and the journal opens while the trade is fresh.</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap features" id="features" aria-labelledby="feat-h">
+    <h2 id="feat-h">Track the trader, not just the trades</h2>
+    <p class="lead">Win rate tells you about your setups. Discipline breaks tell you about you. Trade Helper counts both.</p>
+    <div class="tabs" role="tablist" aria-label="App screens">
+      <button role="tab" id="tab-stats" aria-controls="shot" aria-selected="true" data-img="./img/stats.webp" data-alt="Stats page with total trades, win rate, profit and loss and discipline breaks, showing demo data">Stats</button>
+      <button role="tab" id="tab-journal" aria-controls="shot" aria-selected="false" tabindex="-1" data-img="./img/journal.webp" data-alt="Journal page listing trades with outcome and a broke discipline label, showing demo data">Journal</button>
+    </div>
+    <div id="shot" role="tabpanel" aria-labelledby="tab-stats">
+      <img src="./img/stats.webp" width="1400" height="955" alt="Stats page with total trades, win rate, profit and loss and discipline breaks, showing demo data" loading="lazy">
+      <p class="cap">Shown with demo data.</p>
+    </div>
+    <dl class="specs">
+      <div><dt>Manage without meddling</dt><dd>When you’re in profit, open MT5 for a short window to move to breakeven, trail your stop or take a partial. Then it locks again.</dd></div>
+      <div><dt>Full screen or a small widget</dt><dd>Cover the whole display, or keep a floating panel in the corner while you get on with your day.</dd></div>
+      <div><dt>Price alerts</dt><dd>Set targets and get a beep when price reaches them, without opening a chart.</dd></div>
+      <div><dt>More than one terminal</dt><dd>Lock only the MT5 that holds the trade, or all of them.</dd></div>
+      <div><dt>Scheduled unlock</dt><dd>Pick a time and the lock lifts by itself, whatever the trade is doing.</dd></div>
+      <div><dt>Survives a restart</dt><dd>Rebooting isn’t a way out. The lock comes back the next time Trade Helper starts.</dd></div>
+    </dl>
+  </section>
+
+  <section class="wont" aria-labelledby="wont-h">
+    <div class="wrap wont-in">
+      <h2 id="wont-h">What it won’t do</h2>
+      <ul>
+        <li><strong>Make you profitable.</strong> It protects your plan, good or bad.</li>
+        <li><strong>Give signals or place trades.</strong> It reads your open position. That’s all.</li>
+        <li><strong>Watch your phone.</strong> You can still close a trade from the mobile app. Some of this is still on you.</li>
+        <li><strong>Send your journal anywhere.</strong> It’s a file on your PC. If you set a price alert, the app asks an outside service, BiQuote, for that symbol’s price.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap install" id="install" aria-labelledby="inst-h">
+    <h2 id="inst-h">Set up in three steps</h2>
+    <ol class="setup">
+      <li><h3>Get Python</h3><p>Trade Helper talks to MT5 through Python. Install it from <a href="https://www.python.org/downloads/windows/">python.org</a> and tick <em>Add python.exe to PATH</em>.</p></li>
+      <li><h3>Add the MT5 package</h3><p>Open a terminal and run:</p><div class="cmd"><code id="cmd" tabindex="0">pip install MetaTrader5</code><button id="copy" type="button">Copy</button></div></li>
+      <li><h3>Install Trade Helper</h3><p>Run the Setup file, or the Portable one if you’d rather not install. The app isn’t code-signed yet, so Windows may show a blue SmartScreen warning.</p><a class="btn" href="https://github.com/bankah-junior/trade-helper/releases/latest">Download for Windows</a></li>
+    </ol>
+    <p class="note">New to it? Try a full lock and unlock on a demo account first.</p>
+  </section>
+
+  <section class="wrap faq" id="questions" aria-labelledby="faq-h">
+    <h2 id="faq-h">Questions</h2>
+    <div>
+      <details><summary>Does locking close my trade?</summary><p>No. It closes the MetaTrader 5 program on your PC, not your position. Your stop loss and take profit are held by your broker and keep working. Anything that needs MT5 running, such as an Expert Advisor or a trailing stop, pauses while it’s locked.</p></details>
+      <details><summary>What if there’s an emergency?</summary><p>You can always close early. Choose a reason, write it down and wait for the countdown, which you can set from 10 to 300 seconds. Your broker’s phone app also still works.</p></details>
+      <details><summary>Does it need my broker password?</summary><p>No. It reads your position from the MT5 terminal you’re already signed in to and never asks for your login.</p></details>
+      <details><summary>Does it work on Mac or Linux?</summary><p>Reading trades from MT5 needs Windows. There’s an untested Linux build, and no Mac version.</p></details>
+      <details><summary>Is it really free?</summary><p>Yes. It’s open source under the MIT licence, so you can use it, read the code and change it.</p></details>
+    </div>
+  </section>
+
+  <section class="last">
+    <div class="wrap">
+      <h2>Your next trade already has a plan.</h2>
+      <a class="btn" href="https://github.com/bankah-junior/trade-helper/releases/latest">Download for Windows</a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Made by <a href="https://anthonybekoebankah.netlify.app/?persona=trade">Anthony Bekoe Bankah</a>. <a href="https://github.com/bankah-junior/trade-helper">Source on GitHub</a>, MIT licence.</p>
+  <p class="small">Trading carries risk, and nothing here is financial advice. Trade Helper is an independent project and isn’t affiliated with MetaQuotes. MetaTrader is a trademark of MetaQuotes Ltd.</p>
+</footer>
+</body>
+</html>

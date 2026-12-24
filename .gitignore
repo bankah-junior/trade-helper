@@ -9,3 +9,7 @@ playwright-report/
 *.db-wal
 .DS_Store
 Thumbs.db
+
+# Rendered promo videos (rebuild with promo/make.py)
+promo/*.mp4
+__pycache__/

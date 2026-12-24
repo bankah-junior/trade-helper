@@ -1,0 +1,15 @@
+# Trade Helper
+
+> A free, open-source Windows app (MIT licence) that closes MetaTrader 5 while a trade is open, so traders don't interfere with their own plan.
+
+- It reads the open position from the MT5 terminal. It doesn't place trades or give signals.
+- Closing MT5 doesn't close the position. The stop loss and take profit stay active at the broker.
+- Leaving early needs a written reason and a countdown (60 seconds by default). Emotional exits are logged as discipline breaks.
+- The lock lifts when MT5's deal history confirms the trade has closed, then a journal window opens.
+- Needs Windows, MetaTrader 5, and Python 3 with the MetaTrader5 package. The Linux build is untested. There is no Mac version.
+
+## Links
+
+- [Website](https://test-tradehelper.netlify.app/)
+- [Source code](https://github.com/bankah-junior/trade-helper)
+- [Downloads](https://github.com/bankah-junior/trade-helper/releases/latest)

@@ -16,6 +16,12 @@
     "app:start": "npm run app:build && electron .",
     "dist": "npm run app:build && electron-builder --publish never"
   },
+  "homepage": "https://test-tradehelper.netlify.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bankah-junior/trade-helper.git"
+  },
+  "bugs": "https://github.com/bankah-junior/trade-helper/issues",
   "keywords": [
     "trading",
     "discipline",
