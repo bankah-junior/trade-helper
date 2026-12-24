@@ -24,7 +24,7 @@ jobs:
       - run: npm test
       - name: Upload Playwright HTML report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         continue-on-error: true   # a full storage quota should not fail passing tests
         with:
           name: playwright-report
