@@ -4,7 +4,7 @@ Thanks for helping. For anything bigger than a small fix, open an issue first so
 
 ## Set up
 
-You need Node.js 22 and Python 3. MetaTrader 5 isn't needed for the tests.
+You need Node.js 22.12 or newer and Python 3. MetaTrader 5 isn't needed for the tests.
 
 ```bash
 npm ci

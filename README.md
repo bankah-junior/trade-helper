@@ -89,7 +89,7 @@ Settings that affect the lock can't be changed while a trade is locked.
 
 ## Development
 
-Built with Electron, React and TypeScript, plus a small Python bridge to MT5. You need Node.js 22.
+Built with Electron, React and TypeScript, plus a small Python bridge to MT5. You need Node.js 22.12 or newer.
 
 ```bash
 npm ci
