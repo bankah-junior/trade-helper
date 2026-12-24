@@ -25,6 +25,7 @@ jobs:
       - name: Upload Playwright HTML report
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true   # a full storage quota should not fail passing tests
         with:
           name: playwright-report
           path: |
