@@ -15,7 +15,7 @@ The suite covers the essential trade workflow and high-impact business rules: im
 
 ## Requirements
 
-- Node.js and npm versions supported by the project. CI currently uses Node.js 22.
+- Node.js and npm versions supported by the project. Node.js 22.12 or newer is required; CI uses Node.js 22.
 - Install the project dependencies with `npm ci` (or `npm install` during local development).
 - Python 3 for the bridge tests. They are skipped locally when Python is missing, but always run in CI. The real `MetaTrader5` package is not needed.
 - Tests are designed to run on Windows. The desktop end-to-end test launches the installed Electron dependency and requires a graphical desktop session.
@@ -40,7 +40,7 @@ Run only the Electron end-to-end smoke test:
 npm run test:e2e
 ```
 
-The end-to-end command first runs `npm run app:build`, then launches Playwright. It writes a browsable HTML report to `playwright-report/index.html` and test attachments/traces to `test-results/`. The report does not open automatically. After the test run, open it in your browser with:
+The end-to-end command first runs `npm run app:build`, downloads Electron if it is missing, then launches Playwright. It writes a browsable HTML report to `playwright-report/index.html` and test attachments/traces to `test-results/`. The report does not open automatically. After the test run, open it in your browser with:
 
 ```powershell
 npm run test:e2e:report

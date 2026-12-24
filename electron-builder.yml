@@ -45,11 +45,16 @@ portable:
 linux:
   icon: build/icon.png
   category: Finance
+  # Lock windows need to position themselves and stay on top, which native Wayland does not allow
+  executableArgs: ['--ozone-platform=x11']
   target:
     - target: AppImage
       arch: [x64]
     - target: deb
       arch: [x64]
+appImage:
+  # Added to the list above; electron-builder drops this default once any arguments are set
+  executableArgs: ['--no-sandbox']
 deb:
   afterRemove: build/linux-postrm
 

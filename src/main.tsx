@@ -1,6 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { HashRouter, Routes, Route } from 'react-router-dom'
+import { HashRouter, Routes, Route } from 'react-router'
 import App from './App'
 import OverlayPage from './pages/OverlayPage'
 import TimerPage from './pages/TimerPage'

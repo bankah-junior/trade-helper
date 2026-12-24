@@ -9,6 +9,8 @@ import type { Mt5Position, UnlockReason } from './types'
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 const isE2ETest = !app.isPackaged && process.env.TRADE_HELPER_E2E === '1'
 const useDevServer = isDev && !isE2ETest   // tests load the built app instead
+// Electron rounds frameless windows on Linux by default, which would leave gaps around the lock overlay
+const roundedCorners = process.platform !== 'linux'
 
 if (isE2ETest) {
   const testUserDataPath = process.env.TRADE_HELPER_E2E_USER_DATA
@@ -120,12 +122,15 @@ function spawnOverlayOnDisplay(display: Electron.Display) {
     x: display.bounds.x, y: display.bounds.y,
     width: display.bounds.width, height: display.bounds.height,
     fullscreen: process.platform !== 'linux',
-    alwaysOnTop: true, frame: false,
-    skipTaskbar: true, resizable: false, movable: false,
+    alwaysOnTop: true, frame: false, roundedCorners,
+    // A fixed-size fullscreen window ends up larger than the display (electron/electron#56010)
+    skipTaskbar: true, resizable: process.platform !== 'linux', movable: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
     backgroundColor: '#080d1a',
   })
   if (process.platform === 'linux') overlayWindow.setBounds(display.bounds)
+  const window = overlayWindow
+  window.on('leave-full-screen', () => { if (!window.isDestroyed()) window.setResizable(false) })
   overlayWindow.setAlwaysOnTop(true, 'screen-saver')
   overlayWindow.loadURL(buildUrl('#/overlay?w=overlay'))
   overlayWindow.on('close', (e) => e.preventDefault())
@@ -165,7 +170,7 @@ export function createWidgetWindow(visible: boolean = true) {
     width: W, height: H,
     x: width - W - 16, y: 16,
     alwaysOnTop: true,
-    frame: false,
+    frame: false, roundedCorners,
     resizable: false,
     movable: true,          // draggable so it doesn't block the trader's work
     skipTaskbar: true,
@@ -229,7 +234,7 @@ export function createDetectionWindow(position: Mt5Position, updated: boolean) {
     x: x + width - W - 20,
     y: y + height - H - 20,
     alwaysOnTop: true,
-    frame: false,
+    frame: false, roundedCorners,
     resizable: false,
     movable: true,
     skipTaskbar: true,
@@ -289,7 +294,7 @@ export function createTimerWindow(symbol: string, action: string) {
   timerWindow = new BrowserWindow({
     width: W, height: H,
     x: width - W - 16, y: height - H - 16,
-    alwaysOnTop: true, frame: false,
+    alwaysOnTop: true, frame: false, roundedCorners,
     resizable: false, movable: false,
     skipTaskbar: true, focusable: false, transparent: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
